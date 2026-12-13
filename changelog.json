@@ -5,6 +5,23 @@
 		{
 			"changes": [
 				{
+					"kind": "changed",
+					"summary": "PoolOptions and the Elysia compute plugin accept onTiming for task durations and outcomes. RunOptions accepts an optional taskName label.",
+					"symbols": [
+						"RunOptions",
+						"PoolOptions",
+						"compute",
+						"TaskTiming",
+						"createPool"
+					]
+				}
+			],
+			"date": "2026-12-13",
+			"version": "0.1.1"
+		},
+		{
+			"changes": [
+				{
 					"kind": "added",
 					"summary": "Run typed jobs in a bounded Bun worker pool and share the scheduler across Elysia, Queue and build tools"
 				}

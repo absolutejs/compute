@@ -61,6 +61,31 @@ Closing rejects queued and running jobs and waits for worker exits. Compute
 never retries automatically. Keep external effects in the caller and account
 for Queue retries.
 
+## Task timing
+
+Pass `onTiming` to the pool or Elysia plugin. Supply a static `taskName`
+when you want to group observations by task.
+
+```ts
+const pool = createPool({
+    onTiming({ taskName, outcome, totalMs, busyMs }) {
+        console.log({ taskName, outcome, totalMs, busyMs });
+    }
+});
+await pool.run(total, values, { taskName: 'total' });
+```
+
+One event is scheduled for every call, including rejected submissions.
+`totalMs` measures the call through settlement. On a worker reply,
+`busyMs` measures dispatch through reply, including transport and cold
+startup. The difference includes admission, cloning and waiting for a
+slot. A timeout, abort, exit or rejected submission can have no reply,
+so `busyMs` can be absent. Outcomes include `completed`, `failed`,
+`aborted` and the pool error codes. The event excludes task paths,
+inputs, outputs and exception details. Keep labels free of user data.
+Observers run on the caller thread. Keep them lightweight. Their errors
+are isolated, and shutdown does not wait for asynchronous exporters.
+
 ## Capacity and failures
 
 - The default cap is 4 workers with a 512 MiB total estimate and 128 MiB per

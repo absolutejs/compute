@@ -51,3 +51,25 @@ test('larger bursts stay bounded and preserve request identity', async () => {
 		await pool.close();
 	}
 });
+
+test('queued large transfers detach immediately and survive worker replacement', async () => {
+	const pool = createPool({ maxWorkers: 1, maxPending: 1, timeoutMs: 4000 });
+	try {
+		for (let n = 0; n < 6; n++) {
+			const controller = new AbortController();
+			const active = pool
+				.run(task, { n, wait: 3000 }, { signal: controller.signal })
+				.catch((error) => error.name);
+			const buffer = new ArrayBuffer(4 * 1024 * 1024);
+			const size = buffer.byteLength;
+			const queued = pool.run(task, { n, buffer }, { transfer: [buffer] });
+			expect(buffer.byteLength).toBe(0);
+			controller.abort();
+			expect(await active).toBe('AbortError');
+			expect((await queued).answer).toBe(n * 2 + size);
+			expect(pool.stats()).toMatchObject({ active: 0, workers: 1, pending: 0 });
+		}
+	} finally {
+		await pool.close();
+	}
+});
