@@ -1,6 +1,6 @@
 # Compute roadmap
 
-## Local preview
+## First release
 
 - Typed module tasks, lazily started threads, bounded FIFO, cancellation,
   deadlines, failure recovery and exit-aware shutdown.
@@ -22,11 +22,6 @@
    Test edits with in-flight work, production manifests and compiled binaries.
    Bind worker files and task modules to the signed build artifact and verify
    their integrity on reuse. Retain the normal CI build fallback.
-4. Evaluate sharing scheduling primitives with the existing build pool. Keep
-   build-only batch thresholds and inline fallback out of HTTP execution.
-   Require build output parity and memory regression tests before migration.
-5. Compare real TypeScript workloads with existing native async APIs, Wasm
+4. Compare real TypeScript workloads with existing native async APIs, Wasm
    and Node-API. Introduce native dependencies only for measured bottlenecks.
-6. Complete package metadata, licensing, ecosystem manifest, changelog and
-   release checks before enabling publication. Keep Elysia optional and verify
-   that a consumer can install the packed package without any web framework.
+5. Add optional ecosystem manifest discovery for Elysia configuration.

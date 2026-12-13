@@ -1,0 +1,245 @@
+import { Worker } from 'node:worker_threads';
+import { integer } from './budget.js';
+
+export class ComputeError extends Error {
+	constructor(
+		public readonly code:
+			| 'CLOSED'
+			| 'OVERLOADED'
+			| 'TIMEOUT'
+			| 'NO_CAPACITY'
+			| 'EXIT'
+			| 'STARTUP'
+	) {
+		super('Compute pool: ' + code);
+		this.name = 'ComputeError';
+	}
+}
+export interface RunOptions {
+	signal?: AbortSignal;
+	timeoutMs?: number;
+	transfer?: ArrayBuffer[];
+	affinity?: number;
+}
+type Settings = {
+	entry: URL;
+	limit: number;
+	idleMs: number;
+	maxPending: number;
+	timeoutMs?: number;
+	waitForReady?: boolean;
+	/** Default 30 seconds for a ready handshake. */
+	startupMs?: number;
+	/** For producers that retain exclusive ownership until dispatch. */
+	deferClone?: boolean;
+	unrefIdle?: boolean;
+};
+type Completion<R> = { reply: R; worker: number; busyMs: number };
+type Job<R> = {
+	id: number;
+	request: object;
+	transfer: ArrayBuffer[];
+	affinity?: number;
+	started: number;
+	finish: (result: Completion<R> | { error: unknown }) => void;
+};
+type Slot<R> = {
+	worker: Worker;
+	index: number;
+	ready: boolean;
+	job?: Job<R>;
+	retiring?: boolean;
+	idle?: ReturnType<typeof setTimeout>;
+};
+
+/** Worker protocol: requests and replies share a numeric id. Entries that
+ * initialize asynchronously can send {type:'ready'} before receiving work. */
+export function createScheduler<Q extends object, R extends { id: number }>(
+	options: Settings
+) {
+	const limit = integer('limit', options.limit, 0);
+	const idle = integer('idleMs', options.idleMs, 0);
+	const maxPending = integer('maxPending', options.maxPending, 0);
+	const startupMs = integer('startupMs', options.startupMs ?? 30000);
+	const slots = new Map<number, Slot<R>>();
+	const pending: Job<R>[] = [];
+	let sequence = 0;
+	let closed = false;
+	let resolveClose: () => void;
+	const stopped = new Promise<void>((resolve) => {
+		resolveClose = resolve;
+	});
+	const stats = () => ({
+		limit,
+		workers: slots.size,
+		active: [...slots.values()].filter((s) => s.job).length,
+		pending: pending.length,
+		closed
+	});
+
+	function retire(s: Slot<R>) {
+		if (s.retiring) return;
+		s.retiring = true;
+		clearTimeout(s.idle);
+		s.worker.ref();
+		void s.worker.terminate();
+	}
+	function release(s: Slot<R>, result?: Completion<R> | { error: unknown }) {
+		const job = s.job;
+		s.job = undefined;
+		if (result) job?.finish(result);
+		if (!s.retiring) {
+			s.idle = setTimeout(() => retire(s), idle);
+			if (options.unrefIdle) {
+				s.worker.unref();
+				s.idle.unref();
+			}
+		}
+	}
+	function spawn() {
+		let index = 0;
+		while (slots.has(index)) index++;
+		const worker = new Worker(options.entry);
+		const s: Slot<R> = { worker, index, ready: !options.waitForReady };
+		slots.set(index, s);
+		if (!s.ready) s.idle = setTimeout(() => retire(s), startupMs);
+		worker.on('message', (r: R | { type: 'ready' }) => {
+			if (!('id' in r)) {
+				if (r.type === 'ready' && !s.ready && !s.retiring) {
+					clearTimeout(s.idle);
+					s.ready = true;
+					release(s);
+					pump();
+				}
+				return;
+			}
+			if (!s.job || s.job.id !== r.id) return;
+			release(s, {
+				reply: r,
+				worker: index,
+				busyMs: performance.now() - s.job.started
+			});
+			pump();
+		});
+		const fail = (error: unknown) => {
+			retire(s);
+			release(s, { error });
+		};
+		worker.on('error', fail);
+		worker.on('messageerror', fail);
+		worker.once('exit', () => {
+			s.retiring = true;
+			clearTimeout(s.idle);
+			slots.delete(index);
+			release(s, { error: new ComputeError('EXIT') });
+			if (closed && !slots.size) resolveClose();
+			// Never loop spawning a broken entry. Only unstarted work may be retried.
+			if (
+				!s.ready &&
+				![...slots.values()].some((other) => other.ready && !other.retiring)
+			)
+				for (const j of pending.splice(0))
+					j.finish({ error: new ComputeError('STARTUP') });
+			pump();
+		});
+		return s;
+	}
+	function pump() {
+		while (!closed && pending.length) {
+			let s = [...slots.values()].find((s) => s.ready && !s.job && !s.retiring);
+			if (!s) {
+				const starting = [...slots.values()].filter(
+					(s) => !s.ready && !s.retiring
+				).length;
+				if (slots.size >= limit || starting >= pending.length) return;
+				try {
+					s = spawn();
+				} catch (error) {
+					pending.shift()!.finish({
+						error: options.waitForReady ? new ComputeError('STARTUP') : error
+					});
+					continue;
+				}
+				if (!s.ready) continue;
+			}
+			const preferred = pending.findIndex((j) => j.affinity === s.index);
+			const job = pending.splice(Math.max(0, preferred), 1)[0]!;
+			try {
+				clearTimeout(s.idle);
+				if (options.unrefIdle) s.worker.ref();
+				s.job = job;
+				job.started = performance.now();
+				s.worker.postMessage({ ...job.request, id: job.id }, job.transfer);
+				job.request = {};
+				job.transfer = [];
+			} catch (error) {
+				release(s, { error });
+			}
+		}
+	}
+	async function submit(
+		request: Q,
+		opts: RunOptions = {}
+	): Promise<Completion<R>> {
+		if (closed) throw new ComputeError('CLOSED');
+		opts.signal?.throwIfAborted();
+		if (!limit) throw new ComputeError('NO_CAPACITY');
+		const available =
+			slots.size < limit ||
+			[...slots.values()].some((s) => s.ready && !s.retiring && !s.job);
+		if (!available && pending.length >= maxPending)
+			throw new ComputeError('OVERLOADED');
+		const ms = opts.timeoutMs ?? options.timeoutMs;
+		if (ms !== undefined) integer('timeoutMs', ms);
+		const transfer = opts.transfer ?? [];
+		const payload =
+			(available && !options.waitForReady) ||
+			(options.deferClone && !transfer.length)
+				? { request, transfer }
+				: structuredClone({ request, transfer }, { transfer });
+		return new Promise((resolve, reject) => {
+			const job: Job<R> = {
+				id: ++sequence,
+				affinity: opts.affinity,
+				started: 0,
+				...payload,
+				finish(result) {
+					clearTimeout(timer);
+					opts.signal?.removeEventListener('abort', abort);
+					if ('error' in result) reject(result.error);
+					else resolve(result);
+				}
+			};
+			function cancel(error: unknown) {
+				const index = pending.indexOf(job);
+				if (index >= 0) pending.splice(index, 1);
+				const slot = [...slots.values()].find((s) => s.job === job);
+				if (slot) {
+					retire(slot);
+					slot.job = undefined;
+				}
+				job.finish({ error });
+			}
+			const abort = () => cancel(opts.signal?.reason);
+			const timer =
+				ms === undefined
+					? undefined
+					: setTimeout(() => cancel(new ComputeError('TIMEOUT')), ms);
+			opts.signal?.addEventListener('abort', abort, { once: true });
+			pending.push(job);
+			pump();
+		});
+	}
+	function close() {
+		closed = true;
+		const error = new ComputeError('CLOSED');
+		for (const j of pending.splice(0)) j.finish({ error });
+		for (const s of slots.values()) {
+			retire(s);
+			release(s, { error });
+		}
+		if (!slots.size) resolveClose();
+		return stopped;
+	}
+	return { submit, stats, close };
+}

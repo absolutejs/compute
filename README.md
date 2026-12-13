@@ -97,3 +97,17 @@ alongside the p95 interval. This measures event-loop responsiveness on the
 local machine, independent of HTTP or database latency.
 
 See [the roadmap](ROADMAP.md) for remaining integration work.
+
+## Build tools
+
+Use `createScheduler` from `@absolutejs/compute/scheduler` with a trusted
+worker entry URL and a fixed limit. Workers receive jobs with a numeric
+`id` and reply with the same id. A worker using `waitForReady` must first
+send `{type: 'ready'}`. A STARTUP error means a job was never dispatched.
+Callers choose the fallback policy. The scheduler handles affinity,
+idle retirement, cancellation, and timing. The `@absolutejs/compute/budget`
+entry exports resource detection and capacity calculation.
+
+## License
+
+[Business Source License 1.1](https://github.com/absolutejs/compute/blob/main/LICENSE).

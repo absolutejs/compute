@@ -8,30 +8,31 @@ export function integer(name: string, value: number, min = 1) {
 	return value;
 }
 
-const read = (file: string) => {
-	try {
-		return readFileSync(file, 'utf8').trim();
-	} catch {
-		return '';
-	}
-};
 const MiB = 1024 ** 2;
-
-// Like AbsoluteJS's build pool, include reclaimable Linux cache and respect
-// cgroup limits. Parent slices may be more restrictive than this process.
-export function resources() {
+export function resources(
+	readText = (file: string) => readFileSync(file, 'utf8'),
+	fallbackBytes = freemem()
+) {
+	const read = (file: string) => {
+		try {
+			return readText(file).trim();
+		} catch {
+			return '';
+		}
+	};
 	let cpu = availableParallelism();
 	let bytes =
 		Number(read('/proc/meminfo').match(/^MemAvailable:\s+(\d+)/m)?.[1]) *
-			1024 || freemem();
+			1024 || fallbackBytes;
 	const root = '/sys/fs/cgroup';
 	const group = read('/proc/self/cgroup').match(/^0::(.*)$/m)?.[1] ?? '/';
 	let path = resolve(root, '.' + group);
-	if (!path.startsWith(root + '/')) path = root;
+	if (group.split('/').includes('..') || !path.startsWith(root + '/'))
+		path = root;
 	for (; ; path = dirname(path)) {
-		const max = Number(read(join(path, 'memory.max')));
-		const used = Number(read(join(path, 'memory.current')));
-		if (max > 0) bytes = Math.min(bytes, max - used);
+		const max = Number(read(join(path, 'memory.max')) || 'max');
+		const used = Number(read(join(path, 'memory.current')) || 'unknown');
+		if (max >= 0 && used >= 0) bytes = Math.min(bytes, Math.max(0, max - used));
 		const [quota, period] = read(join(path, 'cpu.max')).split(' ').map(Number);
 		if (quota && period)
 			cpu = Math.min(cpu, Math.max(1, Math.floor(quota / period)));
@@ -46,6 +47,7 @@ export interface Budget {
 	memoryMiB?: number;
 	workerMiB?: number;
 	processes?: number;
+	reserveMiB?: number;
 }
 export function capacity(options: Budget, available = resources()) {
 	const processes = integer(
@@ -55,7 +57,10 @@ export function capacity(options: Budget, available = resources()) {
 	const cap = integer('maxWorkers', options.maxWorkers ?? 4);
 	const worker = integer('workerMiB', options.workerMiB ?? 128);
 	const memory = integer('memoryMiB', options.memoryMiB ?? 512);
-	const usable = Math.min(memory, available.bytes / MiB - 256);
+	const usable = Math.min(
+		memory,
+		available.bytes / MiB - integer('reserveMiB', options.reserveMiB ?? 256, 0)
+	);
 	return Math.max(
 		0,
 		Math.floor(

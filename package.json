@@ -1,12 +1,13 @@
 {
 	"name": "@absolutejs/compute",
 	"version": "0.1.0",
-	"private": true,
 	"description": "Bounded, typed Bun worker pools for Elysia and background jobs",
 	"type": "module",
 	"files": [
-		"dist",
-		"README.md"
+		"CHANGELOG.md",
+		"README.md",
+		"changelog.json",
+		"dist"
 	],
 	"exports": {
 		".": {
@@ -16,6 +17,14 @@
 		"./elysia": {
 			"types": "./dist/elysia.d.ts",
 			"import": "./dist/elysia.js"
+		},
+		"./scheduler": {
+			"types": "./dist/scheduler.d.ts",
+			"import": "./dist/scheduler.js"
+		},
+		"./budget": {
+			"types": "./dist/budget.d.ts",
+			"import": "./dist/budget.js"
 		}
 	},
 	"scripts": {
@@ -23,7 +32,9 @@
 		"build": "tsc -p tsconfig.build.json",
 		"test": "bun test --max-concurrency 1",
 		"bench": "bun benchmarks/mixed.ts",
-		"check": "bun run typecheck && bun run test && bun run build && bun tests/smoke.mjs"
+		"check": "bun run typecheck && bun run test && bun run build && bun tests/smoke.mjs",
+		"check:package": "absolute-changelog check",
+		"prepublishOnly": "bun run check:package"
 	},
 	"peerDependencies": {
 		"elysia": "^2.0.0-rc.0"
@@ -39,6 +50,20 @@
 		"elysia": "2.0.0-rc.1",
 		"@elysia/eden": "2.0.0-rc.0",
 		"@absolutejs/queue": "0.10.4",
-		"prettier": "3.5.3"
+		"prettier": "3.5.3",
+		"@absolutejs/changelog": "^0.9.1"
+	},
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/absolutejs/compute.git"
+	},
+	"license": "BUSL-1.1",
+	"author": "Alex Kahn",
+	"publishConfig": {
+		"access": "public"
+	},
+	"homepage": "https://github.com/absolutejs/compute",
+	"engines": {
+		"bun": ">=1.4.2"
 	}
 }

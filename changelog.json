@@ -1,0 +1,16 @@
+{
+	"contract": 1,
+	"name": "@absolutejs/compute",
+	"releases": [
+		{
+			"changes": [
+				{
+					"kind": "added",
+					"summary": "Run typed jobs in a bounded Bun worker pool and share the scheduler across Elysia, Queue and build tools"
+				}
+			],
+			"date": "2026-12-13",
+			"version": "0.1.0"
+		}
+	]
+}

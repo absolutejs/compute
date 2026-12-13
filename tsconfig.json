@@ -8,5 +8,5 @@
 		"noUncheckedIndexedAccess": true,
 		"types": ["bun"]
 	},
-	"include": ["src", "tests", "benchmarks"]
+	"include": ["changelog/**/*", "src", "tests", "benchmarks"]
 }
