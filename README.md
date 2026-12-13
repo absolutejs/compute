@@ -1,0 +1,99 @@
+# @absolutejs/compute
+
+Run trusted, CPU-intensive TypeScript in a bounded pool of Bun worker threads.
+Prefer a native asynchronous API when one already does the job. Queue owns
+durability, retries and scheduling. Compute owns execution while a caller waits.
+
+## Define a task
+
+Use one default export per file. Keep module initialization cheap and free of
+side effects because the caller and worker both import this file.
+
+```ts
+// total.ts
+import { defineTask } from '@absolutejs/compute';
+
+export default defineTask(import.meta.url, (values: Float64Array) => {
+    let total = 0;
+    for (const value of values) total += value;
+    return { total };
+});
+```
+
+## Use with Elysia 2 and Eden
+
+```ts
+import { Elysia, t } from 'elysia';
+import { compute } from '@absolutejs/compute/elysia';
+import total from './total';
+
+export const app = new Elysia()
+    .use(compute({ maxWorkers: 2, maxPending: 8 }))
+    .post('/total', {
+        body: t.Array(t.Number(), { maxItems: 100000 })
+    }, ({ body, compute, request }) =>
+        compute.run(total, new Float64Array(body), { signal: request.signal })
+    );
+```
+
+Eden infers the result as `{ total: number }`. The plugin closes its pool on
+stop. An existing pool passed as `compute(pool)` stays caller-owned. Share one
+pool per process so HTTP requests and Queue jobs use the same budget.
+
+## Use with Queue
+
+```ts
+import { createPool } from '@absolutejs/compute';
+import { createJobRegistry, defineJobs, t } from '@absolutejs/queue';
+import total from './total';
+
+const pool = createPool({ maxWorkers: 2 });
+const jobs = defineJobs({ sum: t.Array(t.Number()) });
+export const registry = createJobRegistry(jobs)
+    .on('sum', async (values, { signal }) => {
+        const result = await pool.run(total, new Float64Array(values), { signal });
+        console.log(result.total);
+    });
+```
+
+Stop accepting work and let your queue drain before calling `await pool.close()`.
+Closing rejects queued and running jobs and waits for worker exits. Compute
+never retries automatically. Keep external effects in the caller and account
+for Queue retries.
+
+## Capacity and failures
+
+- The default cap is 4 workers with a 512 MiB total estimate and 128 MiB per
+  worker. At construction, the pool reserves 256 MiB of available memory and
+  checks CPU availability and Linux cgroup v2 limits. It divides the resulting
+  cap by `ABSOLUTE_CLUSTER_WORKERS` (or explicit `processes`), rounding down.
+  If fewer than one worker fits per process, runs reject with `NO_CAPACITY`.
+  A separate Queue process may be preferable on a fully occupied cluster.
+- These estimates guide sizing. Use operating system limits for enforcement.
+  Bound input sizes separately. Each pool calculates its own budget.
+- The default pending limit is 32 jobs per pool. Handle `ComputeError` codes
+  `OVERLOADED` and `NO_CAPACITY` at your HTTP boundary, for example with 503.
+  No fallback runs a task on the request thread.
+- `timeoutMs` defaults to 30000 including queue time. A timeout rejects with
+  `TIMEOUT`. Aborting rejects with the signal reason. Both retire a running
+  worker. A native call can delay exit. A retiring worker still occupies its
+  slot. Idle workers retire after `idleMs` (default 10000).
+- `pool.stats()` reports limit, workers, active, pending and closed.
+- Use structured-cloneable data. For large input buffers pass
+  `{ transfer: [buffer] }` to give up ownership immediately. Results are cloned.
+  Only pass task definitions imported from trusted files. Never accept a
+  task URL from a request. Worker threads share process privileges.
+- This preview supports separate task modules on disk. Preserve module
+  boundaries and URLs. Bundled applications, single binaries and hot reload
+  still need explicit build integration.
+
+## Development
+
+Run `bun install --frozen-lockfile`, then `bun run check` for type checks,
+tests, declaration and JS output, and a smoke test of the package exports.
+`bun run bench` runs sequential PBKDF2 workloads and measures the intervals
+between 2 ms timer callbacks. It checks every digest. Compare job throughput
+alongside the p95 interval. This measures event-loop responsiveness on the
+local machine, independent of HTTP or database latency.
+
+See [the roadmap](ROADMAP.md) for remaining integration work.

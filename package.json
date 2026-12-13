@@ -1,0 +1,44 @@
+{
+	"name": "@absolutejs/compute",
+	"version": "0.1.0",
+	"private": true,
+	"description": "Bounded, typed Bun worker pools for Elysia and background jobs",
+	"type": "module",
+	"files": [
+		"dist",
+		"README.md"
+	],
+	"exports": {
+		".": {
+			"types": "./dist/index.d.ts",
+			"import": "./dist/index.js"
+		},
+		"./elysia": {
+			"types": "./dist/elysia.d.ts",
+			"import": "./dist/elysia.js"
+		}
+	},
+	"scripts": {
+		"typecheck": "tsc --noEmit",
+		"build": "tsc -p tsconfig.build.json",
+		"test": "bun test --max-concurrency 1",
+		"bench": "bun benchmarks/mixed.ts",
+		"check": "bun run typecheck && bun run test && bun run build && bun tests/smoke.mjs"
+	},
+	"peerDependencies": {
+		"elysia": "^2.0.0-rc.0"
+	},
+	"peerDependenciesMeta": {
+		"elysia": {
+			"optional": true
+		}
+	},
+	"devDependencies": {
+		"@types/bun": "1.4.2",
+		"typescript": "5.9.3",
+		"elysia": "2.0.0-rc.1",
+		"@elysia/eden": "2.0.0-rc.0",
+		"@absolutejs/queue": "0.10.4",
+		"prettier": "3.5.3"
+	}
+}
