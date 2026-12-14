@@ -39,7 +39,7 @@
 
 ## Next verification gates
 
-1. Verify a driver fix for the postgres 3.4.9 deferred socket write and test longer network partitions.
+1. Verify an upstream fix for the remaining raw postgres.js rollback failure and test longer network partitions.
 2. Verify downstream deployment systems sign the whole prepared directory
    including hidden worker files, the runtime manifest and private diagnostics.
    Keep the normal CI build fallback. Runtime digests detect changes relative

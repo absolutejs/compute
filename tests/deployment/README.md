@@ -192,3 +192,16 @@ reported socket.write failures with postgres 3.4.9 on stock Bun. The job
 stayed pending, uncommitted writes disappeared and the separate restart
 scenario recovered one result. Use process supervision and idempotent
 writes. Capacity reservation cannot prevent this driver failure.
+
+## Claim recovery with queue-postgres 0.2.1
+
+The claim child now holds the table lock on a second connection. The
+supervisor terminates the blocked backend. The interrupted store operation
+must reject, the original client must reconnect to a different backend and
+the same store must claim the job with zero prior attempts and complete it
+with the new token. A socket.write error or child crash fails the test.
+The reconnect probe can retry a read if postgres.js surfaces the old
+termination error again. No write is blindly replayed.
+
+This fixes Queue's claim path. The separate raw transaction remains a
+control for the upstream rollback failure.

@@ -7,7 +7,7 @@
       "devDependencies": {
         "@absolutejs/changelog": "^0.9.1",
         "@absolutejs/queue": "0.10.4",
-        "@absolutejs/queue-postgres": "0.2.0",
+        "@absolutejs/queue-postgres": "0.2.1",
         "@elysia/eden": "2.0.0-rc.0",
         "@types/bun": "1.4.2",
         "drizzle-orm": "1.0.0-rc.6",
@@ -33,7 +33,7 @@
 
     "@absolutejs/queue": ["@absolutejs/queue@0.10.4", "", { "dependencies": { "@absolutejs/manifest": "^0.10.0", "@absolutejs/telemetry": "^0.4.0", "typebox": "^1.4.8" }, "peerDependencies": { "elysia": "^2.0.0-rc.0" } }, "sha512-HwHTAwGcHVh0mJ1ic033xY0VCD5dt43fVbai40eNA1+bFP1/y+h6QO/y4sikcjiUS4ndMlce/rJa//XxdH2gDA=="],
 
-    "@absolutejs/queue-postgres": ["@absolutejs/queue-postgres@0.2.0", "", { "dependencies": { "@absolutejs/manifest": "^0.10.0", "typebox": "^1.4.8" }, "peerDependencies": { "@absolutejs/queue": ">=0.8.4 <0.11.0", "@neondatabase/serverless": ">=1.1.0 <2", "drizzle-orm": ">=1.0.0-rc.6 <2", "postgres": ">=3.4.9 <4" }, "optionalPeers": ["@neondatabase/serverless", "postgres"] }, "sha512-wcfPFqkWDw8mvwT3A5aVrJUXjbFwAEyynB8WVSFzf8EeIfYDSDmCW3pOQAWssOs+ZLTUkz4HxMAwES2kwAzmpw=="],
+    "@absolutejs/queue-postgres": ["@absolutejs/queue-postgres@0.2.1", "", { "dependencies": { "@absolutejs/manifest": "^0.10.0", "typebox": "^1.4.8" }, "peerDependencies": { "@absolutejs/queue": ">=0.8.4 <0.11.0", "@neondatabase/serverless": ">=1.1.0 <2", "drizzle-orm": ">=1.0.0-rc.6 <2", "postgres": ">=3.4.9 <4" }, "optionalPeers": ["@neondatabase/serverless", "postgres"] }, "sha512-VFp6F862vmRQ8IqG3XFGm3uU1Z/R+eio3IrKiqSEXI3w/YACJKECtfcD8VRJiFMstGfFfR5CXvudBHWKbbtaIw=="],
 
     "@absolutejs/telemetry": ["@absolutejs/telemetry@0.4.0", "", { "dependencies": { "@absolutejs/handoff": "^0.1.1" }, "peerDependencies": { "drizzle-orm": ">=1.0.0-rc.6 <2" }, "optionalPeers": ["drizzle-orm"] }, "sha512-Z4yc3h278/4Nhw/02ruDa9dZW7MOvBsjFj5Homdo9mU9NwElqxqyftrZi9fHQmdyvCxxIDEZSwy4EWF0wq18EQ=="],
 

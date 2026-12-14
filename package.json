@@ -48,7 +48,7 @@
 	"devDependencies": {
 		"@absolutejs/changelog": "^0.9.1",
 		"@absolutejs/queue": "0.10.4",
-		"@absolutejs/queue-postgres": "0.2.0",
+		"@absolutejs/queue-postgres": "0.2.1",
 		"@elysia/eden": "2.0.0-rc.0",
 		"@types/bun": "1.4.2",
 		"drizzle-orm": "1.0.0-rc.6",

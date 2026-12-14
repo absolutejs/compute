@@ -57,6 +57,11 @@ export async function outages() {
 			assert.equal(row!.stopped, true);
 			await waitFor(async () => child.exitCode !== null, 'client exit');
 			const log = await stderr;
+			if (phase === 'claim') {
+				assert.equal(child.exitCode, 0, log);
+				assert.doesNotMatch(log, /socket\.write/);
+				return;
+			}
 			if (phase === 'rollback') assert.match(log, /rollback after close/);
 			if (child.exitCode !== 42 || log.includes('socket.write')) {
 				assert.equal([1, 42, 43].includes(child.exitCode!), true);
@@ -98,21 +103,23 @@ export async function outages() {
 	});
 	try {
 		const before = await boot();
+		const reconnect = await store.enqueue({
+			kind: 'double',
+			payload: { n: 5 },
+			maxAttempts: 2
+		});
+		await interrupt('claim', reconnect);
+		const recovered = await store.get!(reconnect);
+		assert.equal(recovered?.status, 'done');
+		assert.equal(recovered?.attempts, 0);
+		console.log(
+			'PASS interrupted claim rejected, same client reclaimed and fenced completion succeeded'
+		);
 		const id = await store.enqueue({
 			kind: 'double',
 			payload: { n: 21 },
 			maxAttempts: 3
 		});
-		await client.begin(async (tx) => {
-			await tx`lock table queue_jobs in access exclusive mode`;
-			await interrupt('claim', id);
-		});
-		const job = await store.get!(id);
-		assert.equal(job?.status, 'pending');
-		assert.equal(job?.attempts, 0);
-		assert.ok(!job?.claimToken);
-		console.log('PASS dropped claim connection left job pending and unclaimed');
-
 		await interrupt('save', id);
 		await interrupt('rollback', id);
 		assert.equal(
