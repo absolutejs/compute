@@ -1,6 +1,11 @@
 name: Compute deployment tests
 on:
   workflow_dispatch:
+    inputs:
+      load:
+        description: Run the bounded HTTP contention benchmark
+        type: boolean
+        default: false
   pull_request:
     paths:
       - 'src/**'
@@ -23,4 +28,4 @@ jobs:
           bun-version: 1.4.4
       - run: bun install --frozen-lockfile --ignore-scripts
       - run: bun run check
-      - run: bun run test:deployment
+      - run: bash tests/deployment/run.sh ${{ inputs.load && '--load' || '' }}

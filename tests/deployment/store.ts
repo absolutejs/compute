@@ -6,10 +6,11 @@ import { join } from 'node:path';
 
 export const root = process.argv[2]!;
 export const jobs = defineJobs({ double: t.Object({ n: t.Number() }) });
-export function connect() {
+export function connect(max = 2, onclose?: () => void) {
 	const client = postgres(readFileSync(join(root, 'db'), 'utf8'), {
 		prepare: false,
-		max: 2,
+		...(onclose ? { onclose } : {}),
+		max,
 		connect_timeout: 4
 	});
 	return { client, store: createPostgresJobStore({ jobs, client }) };

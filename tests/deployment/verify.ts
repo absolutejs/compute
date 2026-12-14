@@ -1,3 +1,4 @@
+import { outages } from './outages';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { createJobRegistry, createQueueWorker } from '@absolutejs/queue';
@@ -195,6 +196,9 @@ try {
 		0
 	);
 	console.log('PASS exhausted lease: dead letter, no further claims');
+	await outages();
+	if (process.argv[3])
+		await (await import('./latency')).benchmark(process.argv[3] === '--smoke');
 } finally {
 	for (const child of children) child.kill('SIGKILL');
 	await Promise.all([...children].map((child) => child.exited));

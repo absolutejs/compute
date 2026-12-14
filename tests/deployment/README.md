@@ -8,7 +8,8 @@ PostgreSQL 16 database on a random loopback port, with a random password,
 and removes it on exit. It ignores application database URLs.
 
 The database gets 256 MiB and one CPU. All Bun processes together get
-896 MiB, two CPUs, zero swap, 96 tasks and a 90-second timeout.
+896 MiB, two CPUs, zero swap, 96 tasks and a 170-second timeout. The opt-in hosted load test
+allows three CPUs for Bun, including its HTTP generator.
 The test uses the published Queue and PostgreSQL adapter plus this
 checkout's Compute implementation. It uses a miniature schema matching
 the adapter and a separate results table with a primary key on job ID.
@@ -63,3 +64,40 @@ Each shared process admitted one active task and one waiting request.
 The dedicated HTTP process returned 42 before the blocked Queue task was
 released. Both crash cases left one result row with value 14, one recovery
 completion and zero successful stale updates. An exhausted job remained dead.
+
+## Connection loss and restart
+
+The harness locks the jobs table, observes a waiting claim in pg_locks
+and terminates only that test session. The job must remain pending with
+zero attempts. A second connection is terminated during an INSERT with
+a sleeping RETURNING expression. Its uncommitted result must disappear.
+These cases check database integrity across client loss. An isolated child
+reports whether the driver rejected the query or failed on a deferred
+socket write. Supervise workers in production even with claim fencing.
+
+The last case stops the PostgreSQL server after a result commits, waits
+for the worker's connection to close and for repeated failures, then
+restarts the server on the original data directory. It checks the new
+postmaster start time, one lease recovery and a single final result from
+two save attempts by the same worker.
+
+## HTTP contention
+
+Select **load** in the deployment workflow or run
+`bash tests/deployment/run.sh --smoke` for a short functional check.
+The full run rotates four configurations through each position once.
+All have two Compute slots. Idle has no jobs, shared runs two concurrent
+jobs, limited runs one job in the shared pool, and dedicated splits one
+HTTP and one Queue slot across two processes. Each long-running job loops
+over 80,000-iteration synchronous PBKDF2-SHA256 chunks in a worker. The
+Elysia route submits a 2,000-iteration task. The generator checks every
+response and the jobs check every chunk. SQL handles job claims and
+completion outside the measurement window.
+
+After 35 warmup requests per block a separate process schedules 50 HTTP
+requests per second for six seconds over loopback. Milliseconds include
+delay from scheduled send to verified response. Generator lag is reported
+separately. Each block reports nearest-rank percentiles and the number
+of completed background chunks. A timeout, incorrect response or more
+than 32 outstanding requests fails the run. These measurements describe
+this CPU workload and arrival rate only.
