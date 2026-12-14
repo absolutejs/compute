@@ -28,11 +28,14 @@
 - [Cluster capacity and PostgreSQL recovery](tests/deployment/README.md)
   cover two processes, shared and dedicated workers, saturation, crashes
   during computation and after persistence, claim fencing and dead letters.
+- [Database restart and HTTP contention](tests/deployment/README.md#hosted-contention-results)
+  cover session loss, recovery after a committed result and four Queue
+  configurations with the same two-slot Compute budget.
 
 ## Next verification gates
 
-1. Exercise database restarts and network interruptions during claims and
-   persistence. Compare request latency under sustained CPU load.
+1. Reproduce the intermittent postgres 3.4.9 deferred socket write on
+   session loss and test longer network partitions.
 2. Verify downstream deployment systems sign the whole prepared directory
    including hidden worker files, the runtime manifest and private diagnostics.
    Keep the normal CI build fallback. Runtime digests detect changes relative

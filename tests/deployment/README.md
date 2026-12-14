@@ -101,3 +101,34 @@ separately. Each block reports nearest-rank percentiles and the number
 of completed background chunks. A timeout, incorrect response or more
 than 32 outstanding requests fails the run. These measurements describe
 this CPU workload and arrival rate only.
+
+## Hosted contention results
+
+[Run 49403592052](https://github.com/absolutejs/compute/actions/runs/49403592052)
+on [2e142db](https://github.com/absolutejs/compute/commit/2e142db13308c80575fc245a2ab4316dc6bda189)
+passed the 24 ordinary tests and all deployment checks on Bun 1.4.4 and
+PostgreSQL 16.16. The runner reported four logical CPUs on a Xeon 8370C.
+Both interrupted queries rejected. The worker recovered after a restart.
+A local development run on Bun 1.4.5+absolute.2 also exposed a deferred
+socket.write error in postgres 3.4.9 on connection loss. It did not recur
+in the final local smoke or the hosted run. The driver issue remains open.
+
+[All 16 block summaries](49403592052.json) include 4,800 verified responses.
+These are medians of the four block percentiles per mode. Background rates
+use the total chunks per 24 measured seconds in each mode.
+
+| Queue configuration | HTTP p50 ms | p95 ms | p99 ms | p99 range ms | chunks/s |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Idle | 1.44 | 1.96 | 2.35 | 2.20–2.51 | 0 |
+| Shared, two jobs | 6.36 | 11.53 | 12.37 | 12.17–13.11 | 169.8 |
+| Shared, one job | 1.35 | 1.85 | 2.13 | 1.90–2.19 | 89.3 |
+| Separate processes, one job | 1.39 | 1.89 | 2.16 | 1.99–2.22 | 88.8 |
+
+For this two-slot workload, start with Queue concurrency one if HTTP
+latency matters. Leaving capacity for HTTP reduced median block p99 by
+83% at a cost of 47% of background throughput. This assumes each job
+submits one chunk at a time. Fan-out or multiple consumers can still
+occupy both slots. Dedicated processes offer independent failure and
+restart boundaries. Their latency overlapped the limited shared case.
+Generator p99 lag reached 1.67 ms, so small differences near idle are
+inconclusive. Repeat with your own workload before setting a budget.
