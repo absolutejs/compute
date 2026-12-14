@@ -9,9 +9,10 @@ import cpu from './cpu';
 const [, , , role, name] = process.argv;
 const path = (key: string) => join(root, name + '.' + key);
 const count =
-	role === 'shared' ? 2 : role === 'queue' || role === 'limited' ? 1 : 0;
+	role === 'shared' || role === 'reserved' ? 2 : role === 'queue' ? 1 : 0;
 const pool = createPool({
 	maxWorkers: 2,
+	reserveForeground: role === 'reserved' ? 'auto' : 0,
 	processes: role === 'queue' || role === 'http' ? 2 : 1,
 	maxPending: 32
 });
@@ -24,7 +25,7 @@ const expected = cpu.execute(80000);
 const registry = createJobRegistry(jobs).on('double', async ({ n }) => {
 	assert.equal(n, 80000);
 	while (!stopping) {
-		assert.equal(await pool.run(cpu, n), expected);
+		assert.equal(await pool.run(cpu, n, { background: true }), expected);
 		times.push(Date.now());
 		if (times.length > 100000) throw Error('Exceeded sample cap');
 	}

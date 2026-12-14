@@ -62,7 +62,7 @@ import { bindTask, createPool } from '@absolutejs/compute';
 import { createJobRegistry, defineJobs, t as schema } from '@absolutejs/queue';
 import task from './double';
 
-const pool = createPool({ maxWorkers: 2, maxPending: 8 });
+const pool = createPool({ maxWorkers: 2, maxPending: 8, reserveForeground: 'auto' });
 const double = bindTask(pool, task, { taskName: 'double', timeoutMs: 5000 });
 
 export const app = new Elysia().post('/double', {
@@ -86,6 +86,23 @@ The binding timeout covers waiting and execution. Queue's handler deadline
 covers persistence too. A callback failure reaches Queue's retry policy.
 The caller owns the pool and closes it after both consumers drain.
 
+## Reserve capacity for HTTP
+
+Set `reserveForeground: 'auto'` on a shared pool to keep one worker slot
+available to foreground calls when the process has at least two slots.
+A single-slot pool continues to serve both kinds of work. The default
+is zero reserved slots. An integer reserves that many slots per process.
+If it covers the whole pool, background calls reject with `NO_CAPACITY`.
+
+`bindTask(...).handler(...)` marks each Compute submission as background.
+For custom handlers pass `{ background: true, signal: ctx.signal }` to
+`pool.run` or the bound task's `run`. Regular calls can use every worker.
+Background tasks wait when their share is busy. Eligible foreground calls
+can pass them. Both use the same pending limit and timeout. A full backlog
+can still reject requests when no slot is available. Reservation does not
+preempt work, reserve CPU cores or change Queue leases. Keep Queue concurrency
+near the background capacity to avoid holding claims while waiting.
+
 ## Adapt a different Queue payload
 
 ```ts
@@ -97,7 +114,7 @@ const pool = createPool({ maxWorkers: 2 });
 const jobs = defineJobs({ sum: t.Array(t.Number()) });
 export const registry = createJobRegistry(jobs)
     .on('sum', async (values, { signal }) => {
-        const result = await pool.run(total, new Float64Array(values), { signal });
+        const result = await pool.run(total, new Float64Array(values), { signal, background: true });
         console.log(result.total);
     });
 ```
@@ -109,8 +126,8 @@ for Queue retries.
 
 ## Clustered Queue deployments
 
-Use one pool per process. A shared pool lets Queue fill every worker, so a
-request can wait or receive `OVERLOADED`. If HTTP needs guaranteed capacity,
+Use one pool per process. By default Queue can fill every worker, so a
+request can wait or receive `OVERLOADED`. For independent process lifecycles,
 give it a separate pool in its own process. Set `processes` to the total
 number of processes sharing the budget when launching Queue independently.
 For example, two processes sharing `maxWorkers: 2` each get at most one

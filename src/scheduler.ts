@@ -20,10 +20,12 @@ export interface RunOptions {
 	timeoutMs?: number;
 	transfer?: ArrayBuffer[];
 	affinity?: number;
+	background?: boolean;
 }
 type Settings = {
 	entry: URL;
 	limit: number;
+	reserveForeground?: number | 'auto';
 	idleMs: number;
 	maxPending: number;
 	timeoutMs?: number;
@@ -40,6 +42,7 @@ type Job<R> = {
 	request: object;
 	transfer: ArrayBuffer[];
 	affinity?: number;
+	background?: boolean;
 	started: number;
 	finish: (result: Completion<R> | { error: unknown }) => void;
 };
@@ -47,6 +50,7 @@ type Slot<R> = {
 	worker: Worker;
 	index: number;
 	ready: boolean;
+	background?: boolean;
 	job?: Job<R>;
 	retiring?: boolean;
 	recycleAfterJob?: boolean;
@@ -59,6 +63,11 @@ export function createScheduler<Q extends object, R extends { id: number }>(
 	options: Settings
 ) {
 	const limit = integer('limit', options.limit, 0);
+	const reserve =
+		options.reserveForeground === 'auto'
+			? Number(limit > 1)
+			: integer('reserveForeground', options.reserveForeground ?? 0, 0);
+	const backgroundLimit = Math.max(0, limit - reserve);
 	const idle = integer('idleMs', options.idleMs, 0);
 	const maxPending = integer('maxPending', options.maxPending, 0);
 	const startupMs = integer('startupMs', options.startupMs ?? 30000);
@@ -88,6 +97,7 @@ export function createScheduler<Q extends object, R extends { id: number }>(
 	function release(s: Slot<R>, result?: Completion<R> | { error: unknown }) {
 		const job = s.job;
 		s.job = undefined;
+		if (!s.retiring) s.background = false;
 		if (result) job?.finish(result);
 		if (s.recycleAfterJob) retire(s);
 		if (!s.retiring) {
@@ -146,8 +156,18 @@ export function createScheduler<Q extends object, R extends { id: number }>(
 		});
 		return s;
 	}
+	// A cancelled thread still occupies its slot until the exit event.
+	function backgroundFull() {
+		if (!reserve) return false;
+		let busy = 0;
+		for (const slot of slots.values()) if (slot.background) busy++;
+		return busy >= backgroundLimit;
+	}
 	function pump() {
 		while (!closed && pending.length) {
+			const blocked = backgroundFull();
+			const first = blocked ? pending.findIndex((j) => !j.background) : 0;
+			if (first < 0) return;
 			let s = [...slots.values()].find((s) => s.ready && !s.job && !s.retiring);
 			if (!s) {
 				const starting = [...slots.values()].filter(
@@ -157,19 +177,22 @@ export function createScheduler<Q extends object, R extends { id: number }>(
 				try {
 					s = spawn();
 				} catch (error) {
-					pending.shift()!.finish({
+					pending.splice(first, 1)[0]!.finish({
 						error: options.waitForReady ? new ComputeError('STARTUP') : error
 					});
 					continue;
 				}
 				if (!s.ready) continue;
 			}
-			const preferred = pending.findIndex((j) => j.affinity === s.index);
-			const job = pending.splice(Math.max(0, preferred), 1)[0]!;
+			const preferred = pending.findIndex(
+				(j) => j.affinity === s.index && (!blocked || !j.background)
+			);
+			const job = pending.splice(preferred < 0 ? first : preferred, 1)[0]!;
 			try {
 				clearTimeout(s.idle);
 				if (options.unrefIdle) s.worker.ref();
 				s.job = job;
+				s.background = job.background;
 				job.started = performance.now();
 				s.worker.postMessage({ ...job.request, id: job.id }, job.transfer);
 				job.request = {};
@@ -185,10 +208,13 @@ export function createScheduler<Q extends object, R extends { id: number }>(
 	): Promise<Completion<R>> {
 		if (closed) throw new ComputeError('CLOSED');
 		opts.signal?.throwIfAborted();
-		if (!limit) throw new ComputeError('NO_CAPACITY');
+		const background = opts.background === true;
+		if (!limit || (background && !backgroundLimit))
+			throw new ComputeError('NO_CAPACITY');
 		const available =
-			slots.size < limit ||
-			[...slots.values()].some((s) => s.ready && !s.retiring && !s.job);
+			(!background || !backgroundFull()) &&
+			(slots.size < limit ||
+				[...slots.values()].some((s) => s.ready && !s.retiring && !s.job));
 		if (!available && pending.length >= maxPending)
 			throw new ComputeError('OVERLOADED');
 		const ms = opts.timeoutMs ?? options.timeoutMs;
@@ -203,6 +229,7 @@ export function createScheduler<Q extends object, R extends { id: number }>(
 			const job: Job<R> = {
 				id: ++sequence,
 				affinity: opts.affinity,
+				background,
 				started: 0,
 				...payload,
 				finish(result) {

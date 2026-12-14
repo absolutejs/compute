@@ -87,7 +87,7 @@ Select **load** in the deployment workflow or run
 `bash tests/deployment/run.sh --smoke` for a short functional check.
 The full run rotates four configurations through each position once.
 All have two Compute slots. Idle has no jobs, shared runs two concurrent
-jobs, limited runs one job in the shared pool, and dedicated splits one
+jobs, reserved runs two jobs with one foreground slot, and dedicated splits one
 HTTP and one Queue slot across two processes. Each long-running job loops
 over 80,000-iteration synchronous PBKDF2-SHA256 chunks in a worker. The
 Elysia route submits a 2,000-iteration task. The generator checks every
@@ -132,3 +132,24 @@ occupy both slots. Dedicated processes offer independent failure and
 restart boundaries. Their latency overlapped the limited shared case.
 Generator p99 lag reached 1.67 ms, so small differences near idle are
 inconclusive. Repeat with your own workload before setting a budget.
+
+## Reproducing the driver failure
+
+Run `bun run test:deployment` and inspect the Driver lines. The rollback
+case uses postgres.js directly. It inserts inside a transaction, waits for
+the disposable server to report the session idle in transaction, terminates
+that backend and throws from the transaction callback after onclose. In
+postgres 3.4.9, src/index.js schedules rollback when a callback throws.
+src/connection.js clears the socket on close. A later deferred nextWrite
+can try to use that null socket. The child process reports this failure
+independently of the database assertions. A passing recovery test proves
+the row did not commit. It does not guarantee client survival.
+
+For the export comparison the hosted run generates 10,000 synthetic orders
+as JSON. It times paid totals by region using TypeScript inline, TypeScript
+in a worker and SQLite json_each in a worker. It separately compares level
+6 gzip via Bun.gzipSync in a worker and asynchronous node:zlib. The benchmark
+rotates the order and uses three warmups then 30 serial calls per method.
+It includes worker transport and checks all outputs outside the timed
+interval. It does not measure event loop lag or a database with indexed
+rows already loaded.

@@ -17,7 +17,7 @@ export async function outages() {
 		Bun.write(join(root, 'control', action), '1');
 	const boot = async () =>
 		(await admin`select pg_postmaster_start_time() as boot`)[0]!.boot.getTime();
-	async function interrupt(phase: 'claim' | 'save', id: string) {
+	async function interrupt(phase: 'claim' | 'save' | 'rollback', id: string) {
 		const child = Bun.spawn(
 			[
 				process.execPath,
@@ -39,13 +39,17 @@ export async function outages() {
 			const pid = Number(await file().text());
 			await waitFor(
 				async () =>
-					phase === 'claim'
+					phase === 'rollback'
 						? (
-								await admin`select 1 from pg_locks where pid=${pid} and not granted`
+								await admin`select 1 from pg_stat_activity where pid=${pid} and state='idle in transaction' and query like 'insert into results%'`
 							).length > 0
-						: (
-								await admin`select 1 from pg_stat_activity where pid=${pid} and wait_event='PgSleep'`
-							).length > 0,
+						: phase === 'claim'
+							? (
+									await admin`select 1 from pg_locks where pid=${pid} and not granted`
+								).length > 0
+							: (
+									await admin`select 1 from pg_stat_activity where pid=${pid} and wait_event='PgSleep'`
+								).length > 0,
 				phase
 			);
 			const [row] =
@@ -53,8 +57,9 @@ export async function outages() {
 			assert.equal(row!.stopped, true);
 			await waitFor(async () => child.exitCode !== null, 'client exit');
 			const log = await stderr;
-			if (child.exitCode !== 42) {
-				assert.equal([1, 43].includes(child.exitCode!), true);
+			if (phase === 'rollback') assert.match(log, /rollback after close/);
+			if (child.exitCode !== 42 || log.includes('socket.write')) {
+				assert.equal([1, 42, 43].includes(child.exitCode!), true);
 				assert.match(log, /socket\.write/);
 				console.warn(
 					'Driver exited during',
@@ -109,6 +114,7 @@ export async function outages() {
 		console.log('PASS dropped claim connection left job pending and unclaimed');
 
 		await interrupt('save', id);
+		await interrupt('rollback', id);
 		assert.equal(
 			(await client`select 1 from results where id=${id}`).length,
 			0

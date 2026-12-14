@@ -28,6 +28,8 @@ export interface PoolOptions extends Budget {
 	/** Best effort. Observers receive no inputs, outputs, module paths or errors. */
 	onTiming?: (timing: TaskTiming) => void | Promise<void>;
 
+	/** Per-process slots kept free of background work. Auto reserves one when possible. */
+	reserveForeground?: number | 'auto';
 	maxPending?: number;
 	idleMs?: number;
 	timeoutMs?: number;
@@ -49,6 +51,7 @@ export function createPool(options: PoolOptions = {}) {
 
 	const scheduler = createScheduler<{ url: string; input: unknown }, Reply>({
 		entry,
+		reserveForeground: options.reserveForeground,
 		limit,
 		maxPending,
 		idleMs: idle,
@@ -126,7 +129,7 @@ export function bindTask<I, O>(
 	) {
 		return async (input: I, context: C) => {
 			const { signal } = context;
-			const result = await run(input, { signal });
+			const result = await run(input, { signal, background: true });
 			signal.throwIfAborted();
 			await onResult(result, context, input);
 		};

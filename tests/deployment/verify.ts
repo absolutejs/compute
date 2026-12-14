@@ -197,8 +197,11 @@ try {
 	);
 	console.log('PASS exhausted lease: dead letter, no further claims');
 	await outages();
-	if (process.argv[3])
-		await (await import('./latency')).benchmark(process.argv[3] === '--smoke');
+	if (process.argv[3]) {
+		const smoke = process.argv[3] === '--smoke';
+		await (await import('./exports')).exportsBenchmark(smoke);
+		await (await import('./latency')).benchmark(smoke);
+	}
 } finally {
 	for (const child of children) child.kill('SIGKILL');
 	await Promise.all([...children].map((child) => child.exited));

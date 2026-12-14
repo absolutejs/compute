@@ -47,7 +47,7 @@ function summary(values: number[]) {
 }
 export async function benchmark(smoke: boolean) {
 	const count = smoke ? 15 : 300;
-	const modes = ['idle', 'shared', 'limited', 'dedicated'];
+	const modes = ['idle', 'shared', 'reserved', 'dedicated'];
 	const rows = [];
 	for (let round = 0; round < (smoke ? 1 : modes.length); round++) {
 		for (const mode of modes) {
