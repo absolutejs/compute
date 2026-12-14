@@ -32,6 +32,7 @@
 		"build": "tsc -p tsconfig.build.json",
 		"test": "bun test --max-concurrency 1",
 		"bench": "bun benchmarks/mixed.ts",
+		"test:deployment": "bash tests/deployment/run.sh",
 		"check": "bun run typecheck && bun run test && bun run build && bun tests/smoke.mjs",
 		"check:package": "absolute-changelog check",
 		"prepublishOnly": "bun run check:package"
@@ -45,13 +46,16 @@
 		}
 	},
 	"devDependencies": {
-		"@types/bun": "1.4.2",
-		"typescript": "5.9.3",
-		"elysia": "2.0.0-rc.1",
-		"@elysia/eden": "2.0.0-rc.0",
+		"@absolutejs/changelog": "^0.9.1",
 		"@absolutejs/queue": "0.10.4",
+		"@absolutejs/queue-postgres": "0.2.0",
+		"@elysia/eden": "2.0.0-rc.0",
+		"@types/bun": "1.4.2",
+		"drizzle-orm": "1.0.0-rc.6",
+		"elysia": "2.0.0-rc.1",
+		"postgres": "3.4.9",
 		"prettier": "3.5.3",
-		"@absolutejs/changelog": "^0.9.1"
+		"typescript": "5.9.3"
 	},
 	"repository": {
 		"type": "git",

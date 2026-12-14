@@ -107,6 +107,20 @@ Closing rejects queued and running jobs and waits for worker exits. Compute
 never retries automatically. Keep external effects in the caller and account
 for Queue retries.
 
+## Clustered Queue deployments
+
+Use one pool per process. A shared pool lets Queue fill every worker, so a
+request can wait or receive `OVERLOADED`. If HTTP needs guaranteed capacity,
+give it a separate pool in its own process. Set `processes` to the total
+number of processes sharing the budget when launching Queue independently.
+For example, two processes sharing `maxWorkers: 2` each get at most one
+worker. Check `pool.stats().limit` at startup. When it is zero, pause Queue
+consumption to avoid spending retries on `NO_CAPACITY`.
+
+See the [PostgreSQL recovery and capacity tests](https://github.com/absolutejs/compute/tree/main/tests/deployment)
+for the scenarios and instructions. A crash can repeat an already committed
+write. Use idempotent persistence even with claim fencing.
+
 ## Task timing
 
 Pass `onTiming` to the pool or Elysia plugin. Supply a static `taskName`
