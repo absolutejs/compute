@@ -32,10 +32,14 @@
   cover session loss, recovery after a committed result and four Queue
   configurations with the same two-slot Compute budget.
 
+- [Automatic foreground reservation and order exports](tests/deployment/README.md#automatic-reservation-in-020)
+  compare HTTP contention, TypeScript aggregation, SQLite and gzip.
+  A direct rollback after connection loss reproduces the driver failure
+  on stock Bun.
+
 ## Next verification gates
 
-1. Reproduce the intermittent postgres 3.4.9 deferred socket write on
-   session loss and test longer network partitions.
+1. Verify a driver fix for the postgres 3.4.9 deferred socket write and test longer network partitions.
 2. Verify downstream deployment systems sign the whole prepared directory
    including hidden worker files, the runtime manifest and private diagnostics.
    Keep the normal CI build fallback. Runtime digests detect changes relative

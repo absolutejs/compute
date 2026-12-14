@@ -5,6 +5,22 @@
 		{
 			"changes": [
 				{
+					"kind": "added",
+					"summary": "Reserve foreground worker capacity per process with reserveForeground. Bound Queue handlers automatically mark work as background.",
+					"symbols": [
+						"PoolOptions",
+						"RunOptions",
+						"createScheduler",
+						"bindTask"
+					]
+				}
+			],
+			"date": "2026-12-14",
+			"version": "0.2.0"
+		},
+		{
+			"changes": [
+				{
 					"kind": "changed",
 					"summary": "Recycle Compute workers on dev reload after active tasks finish and resolve hot module URLs to their source files.",
 					"symbols": [

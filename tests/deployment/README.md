@@ -153,3 +153,42 @@ rotates the order and uses three warmups then 30 serial calls per method.
 It includes worker transport and checks all outputs outside the timed
 interval. It does not measure event loop lag or a database with indexed
 rows already loaded.
+
+## Automatic reservation in 0.2.0
+
+[Hosted run](https://github.com/absolutejs/compute/actions/runs/49407233060)
+of e61ded7 on Bun 1.4.4 passed 27 ordinary tests and the deployment
+assertions. [Block and export measurements](49407233060.json) cover
+4,800 verified HTTP responses. The reserved configuration used two
+concurrent Queue jobs in a single pool with `reserveForeground: 'auto'`.
+Only one job could execute a background chunk at a time.
+
+| Mode | Median block HTTP p99 ms | Block p99 range ms | Chunks/s |
+| --- | ---: | ---: | ---: |
+| Idle | 2.20 | 2.06–2.62 | 0 |
+| Shared | 12.02 | 11.97–12.23 | 170.8 |
+| Reserved | 1.86 | 1.77–2.52 | 89.3 |
+| Dedicated | 1.89 | 1.86–2.06 | 89.0 |
+
+Reservation cut median block p99 by 85% at a cost of 48% of background
+throughput. Generator p99 lag reached 1.76 ms. Small differences between
+reserved, dedicated and idle are inconclusive.
+
+| Operation on 574,853 bytes of JSON | p50 ms | p95 ms |
+| --- | ---: | ---: |
+| Inline TypeScript totals | 0.986 | 2.000 |
+| Worker TypeScript totals | 1.314 | 1.859 |
+| Worker SQLite JSON totals | 12.683 | 13.940 |
+| Worker Bun gzip | 5.261 | 5.712 |
+| Async zlib gzip | 5.786 | 6.792 |
+
+For this input, direct TypeScript aggregation had the lowest median.
+Compute lets the application move that work off the request thread.
+The modest gzip difference alone offers little reason to add a worker
+pool to an application already using async zlib.
+
+**Driver limitation.** The isolated claim and late rollback children both
+reported socket.write failures with postgres 3.4.9 on stock Bun. The job
+stayed pending, uncommitted writes disappeared and the separate restart
+scenario recovered one result. Use process supervision and idempotent
+writes. Capacity reservation cannot prevent this driver failure.
