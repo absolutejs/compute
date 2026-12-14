@@ -50,3 +50,16 @@ Use claim fencing and idempotent writes. Fencing protects Queue state.
 External effects still need their own idempotency keys or transactional
 outbox. These tests do not simulate database failover, host loss or
 a network partition.
+
+## Verification on December 14, 2026
+
+[Source cc8b34f](https://github.com/absolutejs/compute/commit/cc8b34fc1a8645b402434d83b3a0489f9fb303b2)
+passed locally with Bun 1.4.5+absolute.2 and on a
+[clean Ubuntu runner](https://github.com/absolutejs/compute/actions/runs/49302131851)
+with Bun 1.4.4. Both used PostgreSQL 16.16, Queue 0.10.4 and queue-postgres
+0.2.0. All 24 ordinary tests and all five deployment scenarios passed.
+
+Each shared process admitted one active task and one waiting request.
+The dedicated HTTP process returned 42 before the blocked Queue task was
+released. Both crash cases left one result row with value 14, one recovery
+completion and zero successful stale updates. An exhausted job remained dead.
