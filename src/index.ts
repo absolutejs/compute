@@ -96,3 +96,28 @@ export function createPool(options: PoolOptions = {}) {
 	return { run, stats: scheduler.stats, close: scheduler.close };
 }
 export type ComputePool = ReturnType<typeof createPool>;
+
+/** Bind a task to an existing pool without allocating or owning workers.
+ * A Queue handler forwards the claim's signal and awaits result persistence
+ * before reporting success. Queue retains responsibility for retries. */
+export function bindTask<I, O>(
+	pool: ComputePool,
+	task: ReturnType<typeof defineTask<I, O>>,
+	{ taskName, timeoutMs }: Pick<RunOptions, 'taskName' | 'timeoutMs'> = {}
+) {
+	const run = (input: I, options: RunOptions = {}) =>
+		pool.run(task, input, { taskName, timeoutMs, ...options });
+
+	function handler<C extends { signal: AbortSignal }>(
+		onResult: (result: Awaited<O>, context: C, input: I) => void | Promise<void>
+	) {
+		return async (input: I, context: C) => {
+			const { signal } = context;
+			const result = await run(input, { signal });
+			signal.throwIfAborted();
+			await onResult(result, context, input);
+		};
+	}
+
+	return { run, handler };
+}

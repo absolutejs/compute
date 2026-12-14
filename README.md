@@ -40,7 +40,53 @@ Eden infers the result as `{ total: number }`. The plugin closes its pool on
 stop. An existing pool passed as `compute(pool)` stays caller-owned. Share one
 pool per process so HTTP requests and Queue jobs use the same budget.
 
-## Use with Queue
+## Share a typed task between HTTP and Queue
+
+Use `bindTask` when the route body and job payload match the task input.
+The same pool limits all submissions. No additional threads are reserved
+for a binding. A one-off call can override the timeout or timing label.
+
+```ts
+// double.ts
+import { defineTask } from '@absolutejs/compute';
+
+export default defineTask(import.meta.url, ({ n }: { n: number }) => ({
+    answer: n * 2
+}));
+```
+
+```ts
+// server.ts
+import { Elysia, t } from 'elysia';
+import { bindTask, createPool } from '@absolutejs/compute';
+import { createJobRegistry, defineJobs, t as schema } from '@absolutejs/queue';
+import task from './double';
+
+const pool = createPool({ maxWorkers: 2, maxPending: 8 });
+const double = bindTask(pool, task, { taskName: 'double', timeoutMs: 5000 });
+
+export const app = new Elysia().post('/double', {
+    body: t.Object({ n: t.Number() })
+}, ({ body, request }) => double.run(body, { signal: request.signal }));
+
+const jobs = defineJobs({ double: schema.Object({ n: schema.Number() }) });
+export const registry = createJobRegistry(jobs).on(
+    'double',
+    double.handler(async ({ answer }, { id, signal }) => {
+        signal.throwIfAborted();
+        console.log(id, answer);
+    })
+);
+```
+
+The handler passes Queue's signal to the worker pool and awaits the result
+callback before completing the job. Its third argument is the original input.
+Use the job ID for idempotent writes and honor the signal during persistence.
+The binding timeout covers waiting and execution. Queue's handler deadline
+covers persistence too. A callback failure reaches Queue's retry policy.
+The caller owns the pool and closes it after both consumers drain.
+
+## Adapt a different Queue payload
 
 ```ts
 import { createPool } from '@absolutejs/compute';

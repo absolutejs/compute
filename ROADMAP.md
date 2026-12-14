@@ -17,6 +17,8 @@
   lease, fenced completion and draining under saturation with the in-memory
   store. Repeated worker replacement tests transfer queued 4 MiB buffers.
 - Optional per-call timing with static labels and no job data.
+- One bound task shared by an Eden-typed HTTP endpoint and Queue. Result
+  persistence failures exercise Queue retries with the same job ID.
 
 ## Next verification gates
 

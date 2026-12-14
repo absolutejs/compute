@@ -6,7 +6,7 @@ import {
 	defineJobs,
 	t
 } from '@absolutejs/queue';
-import { createPool } from '../src';
+import { bindTask, createPool } from '../src';
 import task from './task';
 
 const jobs = defineJobs({ double: t.Object({ n: t.Number() }) });
@@ -140,6 +140,31 @@ test('Queue timeout aborts active work and the next attempt can claim the slot',
 		expect(pool.stats().active).toBe(0);
 		await worker.runOnce();
 		expect((await store.get!(id))?.status).toBe('done');
+	} finally {
+		await worker.stop();
+		await pool.close();
+	}
+});
+
+test('Queue awaits a bound task write and retries the same job on write failure', async () => {
+	const { pool, store, registry, worker, enqueue } = fixture();
+	const writes: string[] = [];
+	const double = bindTask(pool, task);
+	registry.on(
+		'double',
+		double.handler(async ({ answer }, { id, attempts }) => {
+			await Bun.sleep(1);
+			writes.push(id + '=' + answer);
+			if (attempts === 0) throw new Error('transient write failure');
+		})
+	);
+	try {
+		const id = await enqueue(6);
+		await worker.runOnce();
+		expect((await store.get!(id))?.status).toBe('pending');
+		await worker.runOnce();
+		expect((await store.get!(id))?.status).toBe('done');
+		expect(writes).toEqual([id + '=12', id + '=12']);
 	} finally {
 		await worker.stop();
 		await pool.close();

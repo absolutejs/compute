@@ -5,6 +5,19 @@
 		{
 			"changes": [
 				{
+					"kind": "added",
+					"summary": "Bind a typed task to one pool for direct calls and Queue handlers that await result persistence.",
+					"symbols": [
+						"bindTask"
+					]
+				}
+			],
+			"date": "2026-12-14",
+			"version": "0.1.2"
+		},
+		{
+			"changes": [
+				{
 					"kind": "changed",
 					"summary": "PoolOptions and the Elysia compute plugin accept onTiming for task durations and outcomes. RunOptions accepts an optional taskName label.",
 					"symbols": [
