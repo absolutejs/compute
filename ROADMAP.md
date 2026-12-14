@@ -20,14 +20,20 @@
 - One bound task shared by an Eden-typed HTTP endpoint and Queue. Result
   persistence failures exercise Queue retries with the same job ID.
 
+- [AbsoluteJS server integration](https://github.com/absolutejs/absolutejs/pull/435)
+  covers task and helper edits, draining old workers, relocated private
+  modules, SHA-256 checks and execution from a standalone binary.
+- [Worker benchmark](https://github.com/absolutejs/benchmarks/tree/main/compute)
+  compares TypeScript, Rust, Go and Wasm for one image kernel.
+
 ## Next verification gates
 
 1. Compare shared pools and dedicated Queue processes under clustered
    deployment. Validate lease recovery with the PostgreSQL adapter.
-2. Teach AbsoluteJS dev and build to discover and emit separate task entries.
-   Test edits with in-flight work, production manifests and compiled binaries.
-   Bind worker files and task modules to the signed build artifact and verify
-   their integrity on reuse. Retain the normal CI build fallback.
+2. Verify downstream deployment systems sign the whole prepared directory
+   including hidden worker files, the runtime manifest and private diagnostics.
+   Keep the normal CI build fallback. Runtime digests detect changes relative
+   to the manifest. Its authenticity depends on the deployment signature.
 3. Compare real TypeScript workloads with existing native async APIs, Wasm
    and Node-API. Introduce native dependencies only for measured bottlenecks.
 4. Add optional ecosystem manifest discovery for Elysia configuration.

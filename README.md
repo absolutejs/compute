@@ -160,6 +160,14 @@ are isolated, and shutdown does not wait for asynchronous exporters.
   Running work finishes, then queued jobs start on fresh workers. Always close
   caller-owned pools on shutdown.
 
+## AbsoluteJS server builds
+
+See [Compute tasks](https://github.com/absolutejs/absolutejs#compute-tasks) for
+the server build convention and deployment checks. Use the direct default
+export shown above. Deploy the entire prepared directory, including hidden
+files, or use the compiled executable. Keep pools in the server and task
+modules free of application startup effects.
+
 ## Development
 
 Run `bun install --frozen-lockfile`, then `bun run check` for type checks,
