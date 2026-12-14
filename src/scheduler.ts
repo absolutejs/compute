@@ -49,6 +49,7 @@ type Slot<R> = {
 	ready: boolean;
 	job?: Job<R>;
 	retiring?: boolean;
+	recycleAfterJob?: boolean;
 	idle?: ReturnType<typeof setTimeout>;
 };
 
@@ -88,6 +89,7 @@ export function createScheduler<Q extends object, R extends { id: number }>(
 		const job = s.job;
 		s.job = undefined;
 		if (result) job?.finish(result);
+		if (s.recycleAfterJob) retire(s);
 		if (!s.retiring) {
 			s.idle = setTimeout(() => retire(s), idle);
 			if (options.unrefIdle) {
@@ -241,5 +243,13 @@ export function createScheduler<Q extends object, R extends { id: number }>(
 		if (!slots.size) resolveClose();
 		return stopped;
 	}
-	return { submit, stats, close };
+	// Preserve in-flight jobs and the pending FIFO. The exit listener frees
+	// capacity before a replacement can start, including during rapid edits.
+	function recycle() {
+		for (const slot of slots.values()) {
+			if (slot.job) slot.recycleAfterJob = true;
+			else if (slot.ready) retire(slot);
+		}
+	}
+	return { submit, stats, close, recycle };
 }

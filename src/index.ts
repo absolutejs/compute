@@ -9,7 +9,9 @@ export { capacity } from './budget.js';
 
 export function defineTask<I, O>(url: string, execute: (input: I) => O) {
 	if (!url.startsWith('file:')) throw new TypeError('Expected import.meta.url');
-	return { url, execute } as const;
+	// Absolute's HMR implementation URL is private to the server loader.
+	// A fresh worker imports the original file from disk.
+	return { url: url.replace(/\?absolute-hot=\d+$/, ''), execute } as const;
 }
 export interface RunOptions extends ScheduleOptions {
 	/** Optional static label for telemetry. Never pass request data here. */
@@ -52,6 +54,17 @@ export function createPool(options: PoolOptions = {}) {
 		idleMs: idle,
 		timeoutMs: timeout
 	});
+	// The dev runtime installs this set before importing the app. A global
+	// symbol also works when an app and the CLI resolve different copies.
+	const hooks: unknown = Reflect.get(
+		globalThis,
+		Symbol.for('absolutejs.compute.reload')
+	);
+	if (hooks instanceof Set) hooks.add(scheduler.recycle);
+	function close() {
+		if (hooks instanceof Set) hooks.delete(scheduler.recycle);
+		return scheduler.close();
+	}
 	const observe = options.onTiming;
 	async function run<I, O>(
 		task: ReturnType<typeof defineTask<I, O>>,
@@ -93,7 +106,7 @@ export function createPool(options: PoolOptions = {}) {
 			}
 		}
 	}
-	return { run, stats: scheduler.stats, close: scheduler.close };
+	return { run, stats: scheduler.stats, close };
 }
 export type ComputePool = ReturnType<typeof createPool>;
 

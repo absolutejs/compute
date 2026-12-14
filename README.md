@@ -154,9 +154,11 @@ are isolated, and shutdown does not wait for asynchronous exporters.
   `{ transfer: [buffer] }` to give up ownership immediately. Results are cloned.
   Only pass task definitions imported from trusted files. Never accept a
   task URL from a request. Worker threads share process privileges.
-- This preview supports separate task modules on disk. Preserve module
-  boundaries and URLs. Bundled applications, single binaries and hot reload
-  still need explicit build integration.
+- Use a separate task module on disk. Bundlers must preserve its URL and
+  package the worker entry. In an AbsoluteJS dev runtime that installs the
+  Compute reload hook, successful server edits retire idle workers immediately.
+  Running work finishes, then queued jobs start on fresh workers. Always close
+  caller-owned pools on shutdown.
 
 ## Development
 

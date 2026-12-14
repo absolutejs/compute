@@ -5,6 +5,21 @@
 		{
 			"changes": [
 				{
+					"kind": "changed",
+					"summary": "Recycle Compute workers on dev reload after active tasks finish and resolve hot module URLs to their source files.",
+					"symbols": [
+						"createScheduler",
+						"createPool",
+						"defineTask"
+					]
+				}
+			],
+			"date": "2026-12-14",
+			"version": "0.1.3"
+		},
+		{
+			"changes": [
+				{
 					"kind": "added",
 					"summary": "Bind a typed task to one pool for direct calls and Queue handlers that await result persistence.",
 					"symbols": [
