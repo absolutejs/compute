@@ -6,6 +6,24 @@
 			"changes": [
 				{
 					"kind": "added",
+					"summary": "Expose per-pool capacity gauges, opt-in bounded latency histograms, occupied worker time and task outcomes by foreground and background workload.",
+					"symbols": [
+						"PoolOptions",
+						"TaskTiming",
+						"createPool",
+						"createScheduler",
+						"compute",
+						"bindTask"
+					]
+				}
+			],
+			"date": "2026-12-14",
+			"version": "0.3.0"
+		},
+		{
+			"changes": [
+				{
+					"kind": "added",
 					"summary": "Reserve foreground worker capacity per process with reserveForeground. Bound Queue handlers automatically mark work as background.",
 					"symbols": [
 						"PoolOptions",

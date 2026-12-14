@@ -1,8 +1,10 @@
 import {
 	createScheduler,
 	ComputeError,
+	type ScheduleTiming,
 	type RunOptions as ScheduleOptions
 } from './scheduler.js';
+import { createMeasurements } from './metrics.js';
 export { ComputeError } from './scheduler.js';
 import { capacity, integer, type Budget } from './budget.js';
 export { capacity } from './budget.js';
@@ -21,10 +23,17 @@ export interface TaskTiming {
 	readonly taskName?: string;
 	readonly outcome: 'completed' | 'failed' | 'aborted' | ComputeError['code'];
 	readonly totalMs: number;
+	readonly background: boolean;
+	/** Time in the scheduler queue, absent for admission failures. */
+	readonly queueMs?: number;
+	/** Handler wall time, absent without a handler reply. */
+	readonly executionMs?: number;
 	/** Only available when the worker replied. Includes transport and startup. */
 	readonly busyMs?: number;
 }
 export interface PoolOptions extends Budget {
+	/** Enable bounded outcome counters and latency histograms from pool creation. */
+	metrics?: boolean;
 	/** Best effort. Observers receive no inputs, outputs, module paths or errors. */
 	onTiming?: (timing: TaskTiming) => void | Promise<void>;
 
@@ -34,7 +43,7 @@ export interface PoolOptions extends Budget {
 	idleMs?: number;
 	timeoutMs?: number;
 }
-type Reply = { id: number } & (
+type Reply = { id: number; executionMs?: number } & (
 	| { ok: true; value: unknown }
 	| { ok: false; message: string; name: string; stack?: string }
 );
@@ -49,7 +58,10 @@ export function createPool(options: PoolOptions = {}) {
 	const idle = integer('idleMs', options.idleMs ?? 10000);
 	const timeout = integer('timeoutMs', options.timeoutMs ?? 30000);
 
-	const scheduler = createScheduler<{ url: string; input: unknown }, Reply>({
+	const scheduler = createScheduler<
+		{ url: string; input: unknown; measure?: boolean },
+		Reply
+	>({
 		entry,
 		reserveForeground: options.reserveForeground,
 		limit,
@@ -69,18 +81,42 @@ export function createPool(options: PoolOptions = {}) {
 		return scheduler.close();
 	}
 	const observe = options.onTiming;
+	const measurements = options.metrics ? createMeasurements() : undefined;
+	const measure = !!(measurements || observe);
+	const metrics = () => {
+		const { foregroundBusySeconds, backgroundBusySeconds, ...capacity } =
+			scheduler.capacityStats();
+		return {
+			...capacity,
+			timings: measurements
+				? {
+						...measurements.snapshot(),
+						foregroundBusySeconds,
+						backgroundBusySeconds
+					}
+				: undefined
+		};
+	};
 	async function run<I, O>(
 		task: ReturnType<typeof defineTask<I, O>>,
 		input: NoInfer<I>,
 		opts: RunOptions = {}
 	): Promise<Awaited<O>> {
-		const start = observe ? performance.now() : 0;
+		const timing: ScheduleTiming | undefined = measure ? {} : undefined;
+		const background = opts.background === true;
+		const start = measure ? performance.now() : 0;
 		let outcome: TaskTiming['outcome'] = 'failed';
 		let busyMs: number | undefined;
+		let executionMs: number | undefined;
 		try {
-			const completed = await scheduler.submit({ url: task.url, input }, opts);
+			const completed = await scheduler.submit(
+				{ url: task.url, input, measure },
+				opts,
+				timing
+			);
 			busyMs = completed.busyMs;
 			const { reply } = completed;
+			executionMs = reply.executionMs;
 			if (!reply.ok)
 				throw Object.assign(new Error(reply.message), {
 					name: reply.name,
@@ -94,22 +130,27 @@ export function createPool(options: PoolOptions = {}) {
 			else if (error instanceof ComputeError) outcome = error.code;
 			throw error;
 		} finally {
-			if (observe) {
+			if (measure) {
 				const event: TaskTiming = {
 					taskName: opts.taskName,
+					background,
+					queueMs: timing?.queueMs,
+					executionMs,
 					outcome,
 					totalMs: performance.now() - start,
 					busyMs
 				};
+				measurements?.record(event);
 				// Defer observers past the scheduler transition. Never change a job's result
 				// or trigger a Queue retry because a metrics exporter failed.
-				void Promise.resolve()
-					.then(() => observe(event))
-					.catch(() => {});
+				if (observe)
+					void Promise.resolve()
+						.then(() => observe(event))
+						.catch(() => {});
 			}
 		}
 	}
-	return { run, stats: scheduler.stats, close };
+	return { run, stats: scheduler.stats, metrics, close };
 }
 export type ComputePool = ReturnType<typeof createPool>;
 

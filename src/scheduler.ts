@@ -36,6 +36,7 @@ type Settings = {
 	deferClone?: boolean;
 	unrefIdle?: boolean;
 };
+export type ScheduleTiming = { queueMs?: number };
 type Completion<R> = { reply: R; worker: number; busyMs: number };
 type Job<R> = {
 	id: number;
@@ -44,6 +45,8 @@ type Job<R> = {
 	affinity?: number;
 	background?: boolean;
 	started: number;
+	timing?: ScheduleTiming;
+	queuedAt: number;
 	finish: (result: Completion<R> | { error: unknown }) => void;
 };
 type Slot<R> = {
@@ -71,6 +74,8 @@ export function createScheduler<Q extends object, R extends { id: number }>(
 	const idle = integer('idleMs', options.idleMs, 0);
 	const maxPending = integer('maxPending', options.maxPending, 0);
 	const startupMs = integer('startupMs', options.startupMs ?? 30000);
+	let foregroundBusyMs = 0;
+	let backgroundBusyMs = 0;
 	const slots = new Map<number, Slot<R>>();
 	const pending: Job<R>[] = [];
 	let sequence = 0;
@@ -87,6 +92,40 @@ export function createScheduler<Q extends object, R extends { id: number }>(
 		closed
 	});
 
+	// Collect only on demand. Retiring workers still consume a physical slot.
+	function capacityStats() {
+		const current = stats();
+		const now = performance.now();
+		let foregroundMs = foregroundBusyMs,
+			backgroundMs = backgroundBusyMs;
+		let backgroundActive = 0,
+			retiring = 0;
+		for (const slot of slots.values()) {
+			if (slot.retiring) retiring++;
+			if (slot.job?.background) backgroundActive++;
+			if (slot.job?.timing) {
+				const elapsed = now - slot.job.started;
+				if (slot.job.background) backgroundMs += elapsed;
+				else foregroundMs += elapsed;
+			}
+		}
+		let backgroundPending = 0;
+		for (const job of pending) if (job.background) backgroundPending++;
+		return {
+			...current,
+			foregroundBusySeconds: foregroundMs / 1000,
+			backgroundBusySeconds: backgroundMs / 1000,
+			retiring,
+			backgroundLimit,
+			maxPending,
+			backgroundActive,
+			backgroundPending,
+			reservationBlocked:
+				backgroundPending > 0 &&
+				backgroundFull() &&
+				current.active + retiring < limit
+		};
+	}
 	function retire(s: Slot<R>) {
 		if (s.retiring) return;
 		s.retiring = true;
@@ -194,6 +233,7 @@ export function createScheduler<Q extends object, R extends { id: number }>(
 				s.job = job;
 				s.background = job.background;
 				job.started = performance.now();
+				if (job.timing) job.timing.queueMs = job.started - job.queuedAt;
 				s.worker.postMessage({ ...job.request, id: job.id }, job.transfer);
 				job.request = {};
 				job.transfer = [];
@@ -204,7 +244,8 @@ export function createScheduler<Q extends object, R extends { id: number }>(
 	}
 	async function submit(
 		request: Q,
-		opts: RunOptions = {}
+		opts: RunOptions = {},
+		timing?: ScheduleTiming
 	): Promise<Completion<R>> {
 		if (closed) throw new ComputeError('CLOSED');
 		opts.signal?.throwIfAborted();
@@ -231,8 +272,19 @@ export function createScheduler<Q extends object, R extends { id: number }>(
 				affinity: opts.affinity,
 				background,
 				started: 0,
+				timing,
+				queuedAt: timing ? performance.now() : 0,
 				...payload,
 				finish(result) {
+					if (timing) {
+						if (timing.queueMs === undefined)
+							timing.queueMs = performance.now() - job.queuedAt;
+						else {
+							const occupied = performance.now() - job.started;
+							if (background) backgroundBusyMs += occupied;
+							else foregroundBusyMs += occupied;
+						}
+					}
 					clearTimeout(timer);
 					opts.signal?.removeEventListener('abort', abort);
 					if ('error' in result) reject(result.error);
@@ -278,5 +330,5 @@ export function createScheduler<Q extends object, R extends { id: number }>(
 			else if (slot.ready) retire(slot);
 		}
 	}
-	return { submit, stats, close, recycle };
+	return { submit, stats, capacityStats, close, recycle };
 }

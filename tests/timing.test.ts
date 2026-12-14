@@ -41,8 +41,11 @@ test('timings cover waiting, execution, failures and admission without payloads'
 		expect(second.totalMs - second.busyMs!).toBeGreaterThan(50);
 		for (const event of events)
 			expect(Object.keys(event).sort()).toEqual([
+				'background',
 				'busyMs',
+				'executionMs',
 				'outcome',
+				'queueMs',
 				'taskName',
 				'totalMs'
 			]);

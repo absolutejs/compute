@@ -138,6 +138,43 @@ See the [PostgreSQL recovery and capacity tests](https://github.com/absolutejs/c
 for the scenarios and instructions. A crash can repeat an already committed
 write. Use idempotent persistence even with claim fencing.
 
+## Pool metrics
+
+Enable `metrics: true` when creating a pool to track outcomes and latency
+from its first call. Read `pool.metrics()` at any time. It returns a fresh
+snapshot and never resets the counters. With metrics off the capacity
+gauges still work and `timings` is undefined. `pool.stats()` is unchanged.
+
+```ts
+import { createPool } from '@absolutejs/compute';
+import { createMetricsRegistry } from '@absolutejs/metrics';
+import { computeCollector } from '@absolutejs/metrics/compute';
+
+const pool = createPool({
+    maxWorkers: 2,
+    reserveForeground: 'auto',
+    metrics: true
+});
+const registry = createMetricsRegistry();
+registry.register('reports', computeCollector(pool.metrics, {
+    labels: { pool: 'reports' }
+}));
+```
+
+Use the same pool in your routes and Queue handlers. Use the existing
+registry if your service has one. [Metrics 0.5 or later](https://github.com/absolutejs/metrics#compute-pools)
+provides the collector, authenticated Elysia endpoint example and PromQL.
+Compute itself has no monitoring dependency and opens no endpoint.
+
+`backgroundLimit` is the effective per-process cap. `reservationBlocked`
+means background calls are pending while the cap is reached and a slot
+is otherwise free. `active` and `pending` include both workloads.
+`timings` separates foreground and background outcomes and cumulative
+histograms in seconds. Busy seconds count occupied worker slots, including
+in-flight work, until settlement. They measure wall time, not CPU cycles.
+Only fixed buckets and outcome counts are retained. Task names, arguments,
+results, exceptions and URLs never enter the snapshot.
+
 ## Task timing
 
 Pass `onTiming` to the pool or Elysia plugin. Supply a static `taskName`
@@ -145,14 +182,20 @@ when you want to group observations by task.
 
 ```ts
 const pool = createPool({
-    onTiming({ taskName, outcome, totalMs, busyMs }) {
-        console.log({ taskName, outcome, totalMs, busyMs });
+    onTiming({ taskName, background, outcome, queueMs, executionMs, totalMs, busyMs }) {
+        console.log({ taskName, background, outcome, queueMs, executionMs, totalMs, busyMs });
     }
 });
 await pool.run(total, values, { taskName: 'total' });
 ```
 
 One event is scheduled for every call, including rejected submissions.
+`queueMs` runs from admission after input cloning until dispatch or removal
+from the queue. Rejected submissions have no queue time. `executionMs`
+measures the handler inside the worker, including awaits and thrown errors.
+It excludes startup, module loading and message transport. Missing replies
+have no execution time. `background` identifies Queue handlers and calls
+explicitly marked as background.
 `totalMs` measures the call through settlement. On a worker reply,
 `busyMs` measures dispatch through reply, including transport and cold
 startup. The difference includes admission, cloning and waiting for a
