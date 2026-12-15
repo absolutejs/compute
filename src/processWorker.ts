@@ -16,8 +16,11 @@ export class ProcessWorker extends EventEmitter {
 			stderr: 'inherit',
 			serialization: 'advanced',
 			ipc: (message) => {
-				if (message && typeof message === 'object')
-					this.emit('message', message);
+				if (!message || typeof message !== 'object') return;
+				// Do not send the next job reentrantly from a Windows IPC callback.
+				if (process.platform === 'win32')
+					setImmediate(() => this.emit('message', message));
+				else this.emit('message', message);
 			},
 			onExit: () => {
 				this.emit('exit');

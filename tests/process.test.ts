@@ -14,6 +14,8 @@ test('process isolation is explicit, bounded and recovers after worker exit', as
 		const first = await run({ value });
 		expect(first.pid).not.toBe(process.pid);
 		expect(first.value).toEqual(value);
+		for (let i = 0; i < 12; i++)
+			expect((await run({ value })).pid).toBe(first.pid);
 		await expect(run({ value, action: 'throw' })).rejects.toThrow(
 			'invalid value'
 		);
