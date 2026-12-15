@@ -22,7 +22,7 @@ export default defineTask(import.meta.url, (values: Float64Array) => {
 
 ## Isolate a native task
 
-Use Compute 0.7.0 or newer and current stable Rust. In an existing Bun app,
+Use Compute 0.8.0 or newer and current stable Rust. In an existing Bun app,
 scaffold a typed sum over an Int32Array and build it for the current machine.
 
 ```sh
@@ -102,11 +102,48 @@ const allowed: boolean = await pool.run(nativeSum, {
   for no arguments. Use ASCII identifiers of up to 64 characters.
 - Scalars are `bool`, `i8`, `u8`, `i16`, `u16`, `i32`, `u32`, `i64`, `u64`,
   `f32` and `f64`. Use `bigint` for 64-bit integers and encode them
-  explicitly for JSON. Return one scalar.
+  explicitly for JSON.
 - The first parameter may be a borrowed numeric slice. Pass its matching
   typed array with up to one million elements. The worker supplies the
-  pointer and length. Strings, owned buffers and arbitrary structs require
-  a custom binding.
+  pointer and length directly when the remaining inputs and result are scalars.
+
+### Strings, buffers and structured results
+
+Use a fresh Compute 0.8 scaffold and AbsoluteJS beta.510 or later. Older
+scaffolds still work for scalar tasks. To upgrade, run `init` under a new
+name and move your task into the new macro. For example, replace the final
+block in the generated Rust file and run `absolute-compute bind` for that task.
+
+```rust
+compute_task! {
+    struct Report { name: String, size: u32, preview: Vec<u8> }
+    fn inspect(name: &str, data: Vec<u8>) -> Report {
+        Report {
+            name: name.to_owned(),
+            size: data.len() as u32,
+            preview: data.into_iter().take(16).collect()
+        }
+    }
+}
+```
+
+```ts
+const report = await pool.run(inspect, { name: 'demo', data: new Uint8Array([42]) });
+const preview: Uint8Array = report.preview;
+```
+
+- Use `String` or borrowed `&str` for UTF-8, numeric `Vec<T>` for typed
+  arrays and `Option<T>` for nullable values. Nested options are ambiguous
+  in JavaScript and rejected. Other vectors become arrays.
+- Declare named, nonrecursive structs inside the macro. Fields use the same
+  types and keep their Rust names. The bridge serializes fields in order.
+  Custom pointer layouts, enums and external types still need a manual binding.
+- Each binary request (including its signature) and reply is limited to
+  16 MiB. Non-numeric vectors share a budget of 65,536 elements per direction.
+  The worker copies the result and releases Rust storage before decoding.
+  These limits do not bound the task's own allocations or IPC overhead.
+  Size the process budget for peak memory. Convert binary data and bigints
+  explicitly at JSON boundaries.
 
 Commit the generated TypeScript with the Rust source. Exclude that file
 from automatic formatting. `absolute dev` updates it after a successful

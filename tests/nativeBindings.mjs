@@ -99,6 +99,20 @@ try {
 	change('fn answer() -> i32 { 42 }');
 	await until(() => read().includes('Input = void'));
 	assert.equal(await call(undefined), 42);
+	change(
+		'fn reverse(mut_data: Vec<u8>) -> Vec<u8> { mut_data.into_iter().rev().collect() }'
+	);
+	await until(() => read().includes('Output = Uint8Array'));
+	const first = await call(new Uint8Array([8, 1, 2, 3]).subarray(1));
+	assert.deepEqual(await call(new Uint8Array()), new Uint8Array());
+	assert.deepEqual(first, new Uint8Array([3, 2, 1]));
+	change('fn echo(text: &str) -> String { text.to_owned() }');
+	await until(() => read().includes('Output = string'));
+	for (const text of ['', '\uFEFF☃\0🧪']) assert.equal(await call(text), text);
+	change('fn big(n: u32) -> Vec<u8> { vec![42;n as usize] }');
+	await until(() => read().includes('Input = number'));
+	await assert.rejects(call(16777216), /oversized/);
+	assert.deepEqual(await call(1), new Uint8Array([42]));
 	change(mixed);
 	await until(() => read() === generated);
 	assert.equal(await call(input), true);

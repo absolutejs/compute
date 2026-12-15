@@ -6,6 +6,16 @@
 			"changes": [
 				{
 					"kind": "added",
+					"summary": "Generate typed Rust tasks for UTF-8 strings, owned numeric buffers, nullable values, lists and named structs with bounded binary transfers."
+				}
+			],
+			"date": "2026-12-15",
+			"version": "0.8.0"
+		},
+		{
+			"changes": [
+				{
+					"kind": "added",
 					"summary": "Generate TypeScript tasks and Bun FFI calls from compiler-emitted Rust signatures, reload verified changes and reject stale bindings."
 				}
 			],

@@ -1,13 +1,14 @@
 {
 	"name": "@absolutejs/compute",
-	"version": "0.7.0",
+	"version": "0.8.0",
 	"description": "Bounded, typed Bun worker pools for Elysia and background jobs",
 	"type": "module",
 	"files": [
 		"CHANGELOG.md",
 		"README.md",
 		"changelog.json",
-		"dist"
+		"dist",
+		"rust"
 	],
 	"bin": {
 		"absolute-compute": "dist/cli.js"

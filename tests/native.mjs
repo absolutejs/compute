@@ -203,6 +203,37 @@ try {
 		join(app, 'bindings.mjs')
 	);
 	run(app, 'bindings.mjs');
+	run(app, 'run', 'absolute-compute', 'init', 'packet', '--cargo');
+	const path = join(app, 'packet.rust/src/lib.rs');
+	const template = readFileSync(path, 'utf8');
+	writeFileSync(
+		path,
+		template.slice(0, template.lastIndexOf('compute_task! {')) +
+			`compute_task! {
+struct Item { label: String, id: u64 }
+struct Packet { items: Vec<Item>, data: Vec<u8>, samples: Vec<f64>, note: Option<String> }
+fn echo(packet:Packet) -> Packet { packet }
+}`
+	);
+	run(app, 'run', 'absolute-compute', 'bind', 'packet');
+	run(app, 'run', 'absolute-compute', 'build', 'packet');
+	writeFileSync(
+		join(app, 'packet-test.ts'),
+		`
+import packet from './packet';
+import {createPool} from '@absolutejs/compute';
+import assert from 'node:assert/strict';
+const pool=createPool({isolation:'process',maxWorkers:1,workerMiB:64,reserveMiB:96});
+try {
+const input={items:[{label:'你好',id:9007199254740993n}],data:new Uint8Array([0,255]),samples:new Float64Array([1.5,-2]),note:null};
+assert.deepEqual(await pool.run(packet,input),input);
+await assert.rejects(pool.run(packet,{...input,data:new Int8Array()}),/Invalid/);
+const second={...input,note:'ok',samples:new Float64Array()};
+assert.deepEqual(await pool.run(packet,second),second);
+}finally{await pool.close();}
+`
+	);
+	run(app, 'packet-test.ts');
 	run(app, 'run', 'absolute-compute', 'init', 'cargoSum', '--cargo');
 	copyFileSync(
 		join(import.meta.dir, 'nativeCargo.mjs'),
@@ -253,6 +284,14 @@ const exact:0 extends (1 & Flag)?false:[Flag] extends [boolean|null]?[boolean|nu
 import threshold from './threshold';
 import {createPool} from '@absolutejs/compute';
 const pool=createPool({isolation:'process'});
+import packet from './packet';
+import { Elysia } from 'elysia';
+const route=new Elysia().get('/packet',async()=> (await pool.run(packet,{items:[],data:new Uint8Array(),samples:new Float64Array(),note:null})).items.map(item=>item.label));
+const client=treaty<typeof route>('localhost');
+type Labels=Awaited<ReturnType<typeof client.packet.get>>['data'];
+const labels:0 extends (1 & Labels)?false:[Labels] extends [string[]|null]?[string[]|null] extends [Labels]?true:false:false=true;
+// @ts-expect-error Rust u64 must remain bigint
+pool.run(packet,{items:[{label:'test',id:1}],data:new Uint8Array(),samples:new Float64Array(),note:null});
 const ok:Promise<boolean>=pool.run(threshold,{values:new Uint16Array(),min:1,enabled:true});
  // @ts-expect-error Missing required argument
 pool.run(threshold,{values:new Uint16Array(),min:1});

@@ -111,3 +111,4 @@ export function nativeLibrary(
 		throw Error('Missing native build for ' + target + ': ' + path);
 	return verifyNativeLibrary(path, target);
 }
+export { makeWire } from './wire.js';
