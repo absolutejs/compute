@@ -125,7 +125,7 @@ try {
 import {createPool} from '@absolutejs/compute';
 import total from './total';
 import assert from 'node:assert/strict';
-const pool=createPool({isolation:'process',maxWorkers:1});
+const pool=createPool({isolation:'process',maxWorkers:1, workerMiB:64, reserveMiB:96});
 try {
  const output:number=await pool.run(total,new Int32Array([40,2]));
  assert.equal(output,42);

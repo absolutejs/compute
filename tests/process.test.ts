@@ -5,6 +5,8 @@ test('process isolation is explicit, bounded and recovers after worker exit', as
 	const value = new Uint8Array([11, 12, 13]).subarray(1);
 	const pool = createPool({
 		maxWorkers: 1,
+		workerMiB: 64,
+		reserveMiB: 96,
 		isolation: 'process',
 		maxPending: 2,
 		metrics: true
@@ -41,7 +43,7 @@ test('process isolation is explicit, bounded and recovers after worker exit', as
 	expect(pool.stats().workers).toBe(0);
 });
 test('process-only tasks fail closed on the server and in threads', async () => {
-	const pool = createPool({ maxWorkers: 1 });
+	const pool = createPool({ maxWorkers: 1, workerMiB: 64, reserveMiB: 96 });
 	const value = new Uint8Array();
 	try {
 		expect(() => task.execute({ value })).toThrow('isolation');
@@ -54,6 +56,8 @@ test('process-only tasks fail closed on the server and in threads', async () => 
 test('cancellation replaces a busy process without retrying or exceeding one slot', async () => {
 	const pool = createPool({
 		maxWorkers: 1,
+		workerMiB: 64,
+		reserveMiB: 96,
 		isolation: 'process',
 		maxPending: 1
 	});
