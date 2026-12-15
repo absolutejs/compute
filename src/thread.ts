@@ -1,7 +1,21 @@
 import { parentPort } from 'node:worker_threads';
 
 type Request = { id: number; url: string; input: unknown; measure?: boolean };
+const sample = !parentPort && process.env.ABSOLUTE_COMPUTE_SAMPLE === '1';
 function send(reply: object) {
+	if (sample) {
+		try {
+			const cpu = process.cpuUsage();
+			Object.assign(reply, {
+				usage: {
+					cpuSeconds: (cpu.user + cpu.system) / 1e6,
+					rssBytes: process.memoryUsage().rss
+				}
+			});
+		} catch {
+			/* Diagnostics cannot turn a successful reply into a retry. */
+		}
+	}
 	if (parentPort) parentPort.postMessage(reply);
 	else process.send!(reply);
 }
@@ -36,6 +50,7 @@ async function execute({ id, url, input, measure }: Request) {
 if (parentPort) parentPort.on('message', execute);
 else if (process.send) {
 	delete process.env.BUN_BE_BUN;
+	delete process.env.ABSOLUTE_COMPUTE_SAMPLE;
 	Reflect.set(globalThis, Symbol.for('absolutejs.compute.child'), process.pid);
 	process.once('disconnect', () => process.exit(0));
 	process.on('message', execute);

@@ -1,3 +1,4 @@
+import { liveUsage, procUnits, type Usage } from './processMetrics.js';
 import { EventEmitter } from 'node:events';
 import { fileURLToPath } from 'node:url';
 
@@ -5,18 +6,52 @@ import { fileURLToPath } from 'node:url';
 // The slot stays occupied until the OS reports exit, including after a kill.
 export class ProcessWorker extends EventEmitter {
 	private readonly child: Bun.Subprocess;
-	constructor(entry: URL) {
+	private sample?: Usage & { at: number };
+	usage() {
+		if (procUnits()) {
+			const usage = liveUsage(this.child.pid);
+			return usage && { ...usage, ageSeconds: 0 };
+		}
+		if (!this.sample) return;
+		const { rssBytes, cpuSeconds, at } = this.sample;
+		return {
+			rssBytes,
+			cpuSeconds,
+			ageSeconds: (performance.now() - at) / 1000
+		};
+	}
+	constructor(entry: URL, monitor = false) {
+		const portable = monitor && !procUnits();
 		super();
 		this.child = Bun.spawn({
 			cmd: [process.execPath, '--no-env-file', fileURLToPath(entry)],
 			// A compiled Absolute server can reuse its embedded Bun runtime.
-			env: { ...process.env, BUN_BE_BUN: '1' },
+			env: {
+				...process.env,
+				BUN_BE_BUN: '1',
+				ABSOLUTE_COMPUTE_SAMPLE: portable ? '1' : undefined
+			},
 			stdin: 'ignore',
 			stdout: 'inherit',
 			stderr: 'inherit',
 			serialization: 'advanced',
 			ipc: (message) => {
 				if (!message || typeof message !== 'object') return;
+				if (portable && 'usage' in message) {
+					const usage = message.usage as Usage | undefined;
+					if (
+						usage &&
+						Number.isFinite(usage.cpuSeconds) &&
+						usage.cpuSeconds >= 0 &&
+						Number.isSafeInteger(usage.rssBytes) &&
+						usage.rssBytes > 0
+					)
+						this.sample = {
+							rssBytes: usage.rssBytes,
+							cpuSeconds: usage.cpuSeconds,
+							at: performance.now()
+						};
+				}
 				// Do not send the next job reentrantly from a Windows IPC callback.
 				if (process.platform === 'win32')
 					setImmediate(() => this.emit('message', message));

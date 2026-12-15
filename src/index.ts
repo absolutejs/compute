@@ -47,7 +47,7 @@ export function processOnly<I, O>(handler: (input: I) => O) {
 export interface PoolOptions extends Budget {
 	/** Run handlers in reusable Bun child processes. Defaults to worker threads. */
 	isolation?: 'thread' | 'process';
-	/** Enable bounded outcome counters and latency histograms from pool creation. */
+	/** Collect bounded outcomes, timings and process worker samples. */
 	metrics?: boolean;
 	/** Best effort. Observers receive no inputs, outputs, module paths or errors. */
 	onTiming?: (timing: TaskTiming) => void | Promise<void>;
@@ -85,6 +85,7 @@ export function createPool(options: PoolOptions = {}) {
 	>({
 		entry,
 		isolation: options.isolation,
+		monitorProcesses: options.metrics,
 		waitForReady: options.isolation === 'process',
 		reserveForeground: options.reserveForeground,
 		limit,
@@ -111,6 +112,7 @@ export function createPool(options: PoolOptions = {}) {
 			scheduler.capacityStats();
 		return {
 			...capacity,
+			processes: scheduler.processStats(),
 			timings: measurements
 				? {
 						...measurements.snapshot(),

@@ -27,6 +27,7 @@ export interface RunOptions {
 type Settings = {
 	entry: URL;
 	isolation?: 'thread' | 'process';
+	monitorProcesses?: boolean;
 	limit: number;
 	reserveForeground?: number | 'auto';
 	idleMs: number;
@@ -63,6 +64,20 @@ type Slot<R> = {
 	idle?: ReturnType<typeof setTimeout>;
 };
 
+type ProcessRecord = {
+	starts: number;
+	unexpectedExits: number;
+	restarts: number;
+	replace: boolean;
+};
+function processState<R>(slot?: Slot<R>) {
+	if (!slot) return 'stopped';
+	if (slot.retiring) return 'retiring';
+	if (!slot.ready) return 'starting';
+	if (!slot.job) return 'idle';
+	return slot.background ? 'background' : 'foreground';
+}
+
 /** Worker protocol: requests and replies share a numeric id. Entries that
  * initialize asynchronously can send {type:'ready'} before receiving work. */
 export function createScheduler<Q extends object, R extends { id: number }>(
@@ -80,6 +95,30 @@ export function createScheduler<Q extends object, R extends { id: number }>(
 	let foregroundBusyMs = 0;
 	let backgroundBusyMs = 0;
 	const slots = new Map<number, Slot<R>>();
+	// Keep one record per slot ever occupied, bounded by the pool limit.
+	const records =
+		options.monitorProcesses && options.isolation === 'process'
+			? new Map<number, ProcessRecord>()
+			: undefined;
+	function processStats() {
+		return (
+			records &&
+			Array.from(records, ([slot, record]) => {
+				const current = slots.get(slot);
+				return {
+					slot,
+					starts: record.starts,
+					unexpectedExits: record.unexpectedExits,
+					restarts: record.restarts,
+					state: processState(current),
+					usage:
+						current?.worker instanceof ProcessWorker
+							? current.worker.usage()
+							: undefined
+				} as const;
+			})
+		);
+	}
 	const pending: Job<R>[] = [];
 	let sequence = 0;
 	let closed = false;
@@ -155,11 +194,23 @@ export function createScheduler<Q extends object, R extends { id: number }>(
 		while (slots.has(index)) index++;
 		const worker =
 			options.isolation === 'process'
-				? new ProcessWorker(options.entry)
+				? new ProcessWorker(options.entry, !!records)
 				: new Worker(options.entry);
 		const events: Pick<EventEmitter, 'on' | 'once'> = worker;
 		const s: Slot<R> = { worker, index, ready: !options.waitForReady };
 		slots.set(index, s);
+		if (records) {
+			const record = records.get(index) ?? {
+				starts: 0,
+				unexpectedExits: 0,
+				restarts: 0,
+				replace: false
+			};
+			record.starts++;
+			if (record.replace) record.restarts++;
+			record.replace = false;
+			records.set(index, record);
+		}
 		if (!s.ready) s.idle = setTimeout(() => retire(s), startupMs);
 		events.on('message', (r: R | { type: 'ready' }) => {
 			if (!('id' in r)) {
@@ -186,6 +237,11 @@ export function createScheduler<Q extends object, R extends { id: number }>(
 		events.on('error', fail);
 		events.on('messageerror', fail);
 		events.once('exit', () => {
+			const record = records?.get(index);
+			if (record && !s.retiring) {
+				record.unexpectedExits++;
+				record.replace = true;
+			}
 			s.retiring = true;
 			clearTimeout(s.idle);
 			slots.delete(index);
@@ -341,5 +397,5 @@ export function createScheduler<Q extends object, R extends { id: number }>(
 			else if (slot.ready) retire(slot);
 		}
 	}
-	return { submit, stats, capacityStats, close, recycle };
+	return { submit, stats, capacityStats, processStats, close, recycle };
 }

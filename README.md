@@ -215,6 +215,25 @@ See the [PostgreSQL recovery and capacity tests](https://github.com/absolutejs/c
 for the scenarios and instructions. A crash can repeat an already committed
 write. Use idempotent persistence even with claim fencing.
 
+## Monitor child processes
+
+For a pool with `isolation: 'process'` and `metrics: true`, read
+`pool.metrics().processes` or connect the existing Metrics dashboard below.
+Each slot has a state, starts, unexpected exits and restarts. A restart is
+the next successful spawn in the same slot after an unexpected exit.
+A crash can leave a stopped slot until new work arrives. Idle retirement,
+cancellation, timeout, reload and close do not count as unexpected exits.
+A handler exception alone does not retire the child.
+
+When available, `usage` contains `rssBytes`, cumulative user and system
+`cpuSeconds` for the current child, and `ageSeconds` since sampling.
+Linux x64 and arm64 read procfs on demand, even inside a synchronous native
+call. Other hosts, including those without readable auxiliary vectors, use
+samples received at startup and on replies. Check the age during long calls.
+Missing reads omit usage. RSS includes shared pages and is approximate.
+No process IDs, task arguments or error strings are collected. Thread pools
+and pools with metrics off omit process readings.
+
 ## Pool metrics
 
 Enable `metrics: true` when creating a pool to track outcomes and latency

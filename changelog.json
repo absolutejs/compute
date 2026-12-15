@@ -6,6 +6,21 @@
 			"changes": [
 				{
 					"kind": "added",
+					"summary": "Report bounded worker state, CPU, resident memory and replacement counts for monitored process pools.",
+					"symbols": [
+						"createPool",
+						"compute",
+						"createScheduler"
+					]
+				}
+			],
+			"date": "2026-12-15",
+			"version": "0.5.1"
+		},
+		{
+			"changes": [
+				{
+					"kind": "added",
 					"summary": "Build verified Rust task libraries outside the source tree for deployment tools through the shared buildRustTask API."
 				}
 			],
