@@ -25,7 +25,14 @@ export function cargoManifest(source: string) {
 // Include nested modules, build scripts and local crates. Do not walk build
 // output or follow links out of the project on the polling path.
 export function rustInputs(source: string) {
-	if (!cargoManifest(source)) return [source];
+	// A shared .types.rs file can be included by several sibling task crates.
+	// A directory stamp also detects deletion and creation after a failed build.
+	const cargo = cargoManifest(source);
+	const siblings = cargo ? dirname(dirname(source)) : dirname(source);
+	const shared = readdirSync(siblings, { withFileTypes: true })
+		.filter((entry) => entry.isFile() && entry.name.endsWith('.types.rs'))
+		.map((entry) => join(siblings, entry.name));
+	if (!cargo) return [source, ...shared.sort()];
 	const files: string[] = [];
 	function collect(dir: string) {
 		if (!lstatSync(dir).isDirectory())
@@ -43,7 +50,7 @@ export function rustInputs(source: string) {
 		}
 	}
 	collect(dirname(source));
-	return files.sort();
+	return files.concat(shared).sort();
 }
 
 function cargoBuild(

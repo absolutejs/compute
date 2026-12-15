@@ -1,3 +1,4 @@
+import { sharedSlot } from './shared.js';
 import { binaryChannel } from './binary.js';
 import { devBinding } from './devNative.js';
 import type { createWorkerGroup } from './processLimits.js';
@@ -9,13 +10,14 @@ import { fileURLToPath } from 'node:url';
 // The slot stays occupied until the OS reports exit, including after a kill.
 export class ProcessWorker extends EventEmitter {
 	stopped = false;
-	private readonly channel = binaryChannel(
-		(message) => this.child.send(message),
-		'input'
-	);
+	private readonly channel: ReturnType<typeof binaryChannel>;
+	private readonly shared?: ReturnType<typeof sharedSlot>;
 	private readonly binding: ReturnType<typeof devBinding>;
 	private readonly child: Bun.Subprocess;
 	private sample?: Usage & { at: number };
+	sharedStats() {
+		return this.shared?.enabled ? this.shared.stats() : undefined;
+	}
 	usage() {
 		const usage = liveUsage(this.child.pid);
 		if (usage) return { ...usage, ageSeconds: 0 };
@@ -30,62 +32,90 @@ export class ProcessWorker extends EventEmitter {
 	constructor(
 		entry: URL,
 		monitor = false,
-		group?: ReturnType<typeof createWorkerGroup>
+		group?: ReturnType<typeof createWorkerGroup>,
+		useShared = false
 	) {
 		const portable = monitor && !procUnits();
 		super();
 		this.binding = devBinding(entry);
-		this.child = Bun.spawn({
-			...(group ? { cgroup: group.fd } : {}),
-			cmd: [process.execPath, '--no-env-file', fileURLToPath(entry)],
-			// A compiled Absolute server can reuse its embedded Bun runtime.
-			env: {
-				...process.env,
-				BUN_BE_BUN: '1',
-				ABSOLUTE_COMPUTE_SAMPLE: portable ? '1' : undefined
+		const slot = useShared ? sharedSlot() : undefined;
+		this.shared = slot;
+		this.channel = binaryChannel(
+			(message) => {
+				this.child.send(message);
 			},
-			stdin: 'ignore',
-			stdout: 'inherit',
-			stderr: 'inherit',
-			serialization: 'advanced',
-			ipc: (raw) => {
-				const receive = () => {
-					if (this.stopped) return;
-					let message;
-					try {
-						message = this.channel.receive(raw);
-					} catch (error) {
-						this.emit('messageerror', error);
-						return;
-					}
-					if (!message || typeof message !== 'object') return;
-					if (portable && 'usage' in message) {
-						const usage = message.usage as Usage | undefined;
+			'input',
+			slot
+		);
+		try {
+			this.child = Bun.spawn({
+				...(group ? { cgroup: group.fd } : {}),
+				cmd: [process.execPath, '--no-env-file', fileURLToPath(entry)],
+				// A compiled Absolute server can reuse its embedded Bun runtime.
+				env: {
+					...process.env,
+					BUN_BE_BUN: '1',
+					ABSOLUTE_COMPUTE_SHM: slot ? '1' : undefined,
+					ABSOLUTE_COMPUTE_SAMPLE: portable ? '1' : undefined
+				},
+				stdio: slot
+					? ['ignore', 'inherit', 'inherit', slot.fd]
+					: ['ignore', 'inherit', 'inherit'],
+				serialization: 'advanced',
+				ipc: (raw) => {
+					const receive = async () => {
+						if (this.stopped) return;
+						let message;
+						try {
+							message = this.channel.receive(raw);
+							if (message instanceof Promise) message = await message;
+							if (this.stopped) return;
+						} catch (error) {
+							if (!this.stopped) this.emit('messageerror', error);
+							return;
+						}
+						if (!message || typeof message !== 'object') return;
 						if (
-							usage &&
-							Number.isFinite(usage.cpuSeconds) &&
-							usage.cpuSeconds >= 0 &&
-							Number.isSafeInteger(usage.rssBytes) &&
-							usage.rssBytes > 0
-						)
-							this.sample = {
-								rssBytes: usage.rssBytes,
-								cpuSeconds: usage.cpuSeconds,
-								at: performance.now()
-							};
-					}
-					this.emit('message', message);
-				};
-				// On Windows even fragment acknowledgements must leave the IPC callback.
-				if (process.platform === 'win32') setImmediate(receive);
-				else receive();
-			},
-			onExit: () => {
-				this.channel.clear();
-				this.stopped = true;
-				this.emit('exit');
-			}
-		});
+							slot &&
+							'type' in message &&
+							message.type === 'ready' &&
+							(!('shared' in message) || message.shared !== true)
+						) {
+							slot.enabled = false;
+							slot.close();
+						}
+						if (portable && 'usage' in message) {
+							const usage = message.usage as Usage | undefined;
+							if (
+								usage &&
+								Number.isFinite(usage.cpuSeconds) &&
+								usage.cpuSeconds >= 0 &&
+								Number.isSafeInteger(usage.rssBytes) &&
+								usage.rssBytes > 0
+							)
+								this.sample = {
+									rssBytes: usage.rssBytes,
+									cpuSeconds: usage.cpuSeconds,
+									at: performance.now()
+								};
+						}
+						this.emit('message', message);
+					};
+					// On Windows even fragment acknowledgements must leave the IPC callback.
+					if (process.platform === 'win32') setImmediate(receive);
+					else receive();
+				},
+				onExit: () => {
+					slot?.close();
+					this.channel.clear();
+					this.stopped = true;
+					this.emit('exit');
+				}
+			});
+		} catch (error) {
+			slot?.close();
+			throw error;
+		}
 		if (group) {
 			try {
 				group.verify(this.child.pid);
@@ -106,7 +136,7 @@ export class ProcessWorker extends EventEmitter {
 		) {
 			void this.binding(message.url, this)
 				.then((binding) => {
-					if (!this.stopped) this.channel.send({ ...message, binding });
+					if (!this.stopped) return this.channel.send({ ...message, binding });
 				})
 				.catch((error) => {
 					this.channel.clear();
@@ -122,7 +152,9 @@ export class ProcessWorker extends EventEmitter {
 			return;
 		}
 		try {
-			this.channel.send(message);
+			this.channel.send(message)?.catch((error) => {
+				if (!this.stopped) this.emit('messageerror', error);
+			});
 		} catch (error) {
 			this.channel.clear();
 			throw error;
@@ -135,6 +167,7 @@ export class ProcessWorker extends EventEmitter {
 		this.child.unref();
 	}
 	terminate() {
+		this.shared?.close();
 		this.channel.clear();
 		this.stopped = true;
 		if (!this.child.killed) this.child.kill('SIGKILL');

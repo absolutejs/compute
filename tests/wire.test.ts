@@ -6,6 +6,14 @@ test('reject recursive, ambiguous, and unsafe schemas', () => {
 		'A|#A|a:Vec<A>',
 		'A|#A|x:String|x:u8',
 		'Option<Option<bool>>',
+		'Option<()>',
+		'Result<u8>',
+		'Result<u8,String,bool>',
+		'(u8,,u32)',
+		'(u8,Vec<u32)',
+		'A|!A|Foo:|Foo:String',
+		'A|!A|Foo:A',
+		'A|!A|__proto__:String',
 		'usize',
 		'Vec<*u8>',
 		'A|#A|__proto__:String',
@@ -59,4 +67,35 @@ test('release oversized, malformed and truncated replies exactly once', () => {
 		).toThrow();
 		expect(takes).toBe(1);
 	}
+});
+
+test('invalid tags, tuple lengths and result discriminants fail closed', () => {
+	const invoke = makeWire(
+		prefix + 'Choice|value:Result<(u8,String),Choice>|!Choice|One:|Two:u32;'
+	);
+	let calls = 0;
+	const symbols = {
+		abs_v2_run: () => {
+			calls++;
+			return 4;
+		},
+		abs_v2_take: (dest: Uint8Array | null) => {
+			dest![0] = 2;
+			return 1;
+		}
+	};
+	for (const invalid of [
+		{ ok: true, value: [1] },
+		{ ok: 1, value: [1, 'a'] },
+		{ ok: false, error: { kind: 'Two' } },
+		{ ok: false, error: { kind: 'One', value: 1 } },
+		{ ok: true, error: null, value: [1, 'a'] }
+	]) {
+		expect(() => invoke(symbols, invalid)).toThrow();
+	}
+	expect(calls).toBe(0);
+	expect(() =>
+		invoke(symbols, { ok: false, error: { kind: 'One' } })
+	).toThrow();
+	expect(calls).toBe(1);
 });

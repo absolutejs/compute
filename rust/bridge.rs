@@ -164,6 +164,50 @@ mod absolute_wire {
             Ok(())
         }
     }
+    impl<'a> Value<'a> for () {
+        fn read(r: &mut Reader<'a>) -> Result<Self> {
+            if u8::read(r)? == 0 {
+                Ok(())
+            } else {
+                Err(())
+            }
+        }
+        fn write(&self, w: &mut Writer) -> Result<()> {
+            0u8.write(w)
+        }
+    }
+    impl<'a, T: Value<'a>, E: Value<'a>> Value<'a> for std::result::Result<T, E> {
+        fn read(r: &mut Reader<'a>) -> Result<Self> {
+            if bool::read(r)? {
+                Ok(Ok(T::read(r)?))
+            } else {
+                Ok(Err(E::read(r)?))
+            }
+        }
+        fn write(&self, w: &mut Writer) -> Result<()> {
+            self.is_ok().write(w)?;
+            match self {
+                Ok(v) => v.write(w),
+                Err(e) => e.write(w),
+            }
+        }
+    }
+    macro_rules! tuple {
+        ($($t:ident:$index:tt),+) => {
+            impl<'a,$($t:Value<'a>),+> Value<'a> for ($($t,)+) {
+                fn read(r:&mut Reader<'a>)->Result<Self>{Ok(($($t::read(r)?,)+))}
+                fn write(&self,w:&mut Writer)->Result<()>{$(self.$index.write(w)?;)+ Ok(())}
+            }
+        };
+    }
+    tuple!(A:0);
+    tuple!(A:0,B:1);
+    tuple!(A:0,B:1,C:2);
+    tuple!(A:0,B:1,C:2,D:3);
+    tuple!(A:0,B:1,C:2,D:3,E:4);
+    tuple!(A:0,B:1,C:2,D:3,E:4,F:5);
+    tuple!(A:0,B:1,C:2,D:3,E:4,F:5,G:6);
+    tuple!(A:0,B:1,C:2,D:3,E:4,F:5,G:6,H:7);
     thread_local! {static OUTPUT:RefCell<Option<Writer>>=const{RefCell::new(None)};}
     pub unsafe fn call(
         data: *const u8,
@@ -229,26 +273,15 @@ mod absolute_wire {
         1
     }
 }
-macro_rules! compute_task {
-    (fn $name:ident($($args:tt)*) -> $ret:ident $body:block) => {
-        compute_task!(@choose [$ret $($args)*] [fn $name($($args)*) -> $ret $body]);
-    };
-    (@choose [String $($rest:tt)*] [$($task:tt)*]) => {compute_task!(@wire $($task)*);};
-    (@choose [str $($rest:tt)*] [$($task:tt)*]) => {compute_task!(@wire $($task)*);};
-    (@choose [Vec $($rest:tt)*] [$($task:tt)*]) => {compute_task!(@wire $($task)*);};
-    (@choose [Option $($rest:tt)*] [$($task:tt)*]) => {compute_task!(@wire $($task)*);};
-    (@choose [$_token:tt $($rest:tt)*] [$($task:tt)*]) => {compute_task!(@choose [$($rest)*] [$($task)*]);};
-    (@choose [] [$($task:tt)*]) => {compute_task!(@direct $($task)*);};
-    (fn $($task:tt)*) => {compute_task!(@wire fn $($task)*);};
-    (struct $($task:tt)*) => {compute_task!(@wire struct $($task)*);};
-    (@wire fn $name:ident($($args:tt)*) -> Vec<u8> $body:block) => {
-        compute_task!(@value bytes fn $name($($args)*) -> Vec<u8> $body);
-    };
-    (@wire $($task:tt)*) => {compute_task!(@value encode $($task)*);};
-    (@reply bytes $w:ident $result:ident) => {$w.bytes($result)};
-    (@reply encode $w:ident $result:ident) => {absolute_wire::Value::write(&$result,$w)};
-    (@value $mode:ident $(struct $record:ident { $($field:ident : $field_ty:ty),+ $(,)? })*
-        fn $name:ident($($arg:ident:$ty:ty),* $(,)?) -> $ret:ty $body:block) => {
+// Include the same compute_types! declaration in several task crates.
+// The compiler emits tags and metadata together in declaration order.
+#[allow(unused_macros)]
+macro_rules! compute_types {
+    (@capture $v:ident $ty:ty) => { $v };
+    ($catalog:ident;
+        $(struct $record:ident { $($field:ident : $field_ty:ty),+ $(,)? })*
+        $(enum $choice:ident { $($variant:ident $(($payload:ty))?),+ $(,)? })*
+    ) => {
         $(
             struct $record { $($field:$field_ty),* }
             impl<'a> absolute_wire::Value<'a> for $record {
@@ -261,11 +294,77 @@ macro_rules! compute_task {
                 }
             }
         )*
+
+        $(
+            enum $choice { $($variant $(($payload))?),+ }
+            const _: () = {
+                #[repr(u32)]
+                enum Tag { $($variant),+ }
+                impl<'a> absolute_wire::Value<'a> for $choice {
+                    fn read(r:&mut absolute_wire::Reader<'a>)->absolute_wire::Result<Self>{
+                        let tag:u32=absolute_wire::Value::read(r)?;
+                        match tag {
+                            $(i if i==Tag::$variant as u32 => Ok(Self::$variant $((<$payload as absolute_wire::Value>::read(r)?))?),)+
+                            _ => Err(()),
+                        }
+                    }
+                    fn write(&self,w:&mut absolute_wire::Writer)->absolute_wire::Result<()>{
+                        match self {
+                            $(Self::$variant $((compute_types!(@capture value $payload)))? => {
+                                absolute_wire::Value::write(&(Tag::$variant as u32),w)?;
+                                $(<$payload as absolute_wire::Value>::write(value,w)?;)?
+                            })+
+                        }
+                        Ok(())
+                    }
+                }
+            };
+        )*
+        macro_rules! $catalog {
+            () => {concat!("",
+                $("|#",stringify!($record), $("|",stringify!($field),":",stringify!($field_ty),)*)*
+                $("|!",stringify!($choice), $("|",stringify!($variant),":",$(stringify!($payload),)? )*)*
+            )};
+        }
+    };
+}
+macro_rules! compute_task {
+    (fn $name:ident($($args:tt)*) -> $ret:ident $body:block) => {
+        compute_task!(@choose [$ret $($args)*] [fn $name($($args)*) -> $ret $body]);
+    };
+    (@choose [Result $($rest:tt)*] [$($task:tt)*]) => {compute_task!(@wire $($task)*);};
+    (@choose [($($part:tt)*) $($rest:tt)*] [$($task:tt)*]) => {compute_task!(@wire $($task)*);};
+    (@choose [String $($rest:tt)*] [$($task:tt)*]) => {compute_task!(@wire $($task)*);};
+    (@choose [str $($rest:tt)*] [$($task:tt)*]) => {compute_task!(@wire $($task)*);};
+    (@choose [Vec $($rest:tt)*] [$($task:tt)*]) => {compute_task!(@wire $($task)*);};
+    (@choose [Option $($rest:tt)*] [$($task:tt)*]) => {compute_task!(@wire $($task)*);};
+    (@choose [$_token:tt $($rest:tt)*] [$($task:tt)*]) => {compute_task!(@choose [$($rest)*] [$($task)*]);};
+    (@choose [] [$($task:tt)*]) => {compute_task!(@direct $($task)*);};
+    (fn $($task:tt)*) => {compute_task!(@wire fn $($task)*);};
+    (enum $($task:tt)*) => {compute_task!(@wire enum $($task)*);};
+    (struct $($task:tt)*) => {compute_task!(@wire struct $($task)*);};
+    (@wire fn $name:ident($($args:tt)*) -> Vec<u8> $body:block) => {
+        compute_task!(@value bytes fn $name($($args)*) -> Vec<u8> $body);
+    };
+    (@wire $($task:tt)*) => {compute_task!(@value encode $($task)*);};
+    (@reply bytes $w:ident $result:ident) => {$w.bytes($result)};
+    (@reply encode $w:ident $result:ident) => {absolute_wire::Value::write(&$result,$w)};
+    (@value $mode:ident $(struct $record:ident { $($field:ident : $field_ty:ty),+ $(,)? })*
+        $(enum $choice:ident { $($variant:ident $(($payload:ty))?),+ $(,)? })*
+        fn $name:ident($($arg:ident:$ty:ty),* $(,)?) -> $ret:ty $body:block) => {
+        compute_types!{ absolute_inline;
+            $(struct $record { $($field:$field_ty),+ })*
+            $(enum $choice { $($variant $(($payload))?),+ })*
+        }
+        compute_task!(@declare $mode absolute_inline fn $name($($arg:$ty),*) -> $ret $body);
+    };
+    (use $catalog:ident; fn $($task:tt)*) => {compute_task!(@declare encode $catalog fn $($task)*);};
+    (@declare $mode:ident $catalog:ident fn $name:ident($($arg:ident:$ty:ty),* $(,)?) -> $ret:ty $body:block) => {
         fn $name($($arg:$ty),*) -> $ret $body
         const _:()={
             const SIGNATURE:&str=concat!("@absolutejs/compute:v2|",stringify!($name),"|",stringify!($ret),
                 $("|",stringify!($arg),":",stringify!($ty),)*
-                $("|#",stringify!($record), $("|",stringify!($field),":",stringify!($field_ty),)*)* ";");
+                $catalog!(), ";");
             #[used]
             #[unsafe(no_mangle)]
             pub static ABSOLUTE_COMPUTE_SIGNATURE:[u8;SIGNATURE.len()]=*SIGNATURE.as_bytes().first_chunk().unwrap();

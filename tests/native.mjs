@@ -243,6 +243,68 @@ assert.deepEqual(await pool.run(packet,second),second);
 `
 	);
 	run(app, 'packet-test.ts');
+	// Compile one contract into two separate libraries, including a Cargo task.
+	const contract = join(app, 'catalog.types.rs');
+	writeFileSync(
+		contract,
+		`compute_types! {
+    Catalog;
+    struct Item { name: String, qty: u32 }
+    enum Issue { Empty, Invalid(String), Range((u32,u32)) }
+}`
+	);
+	for (const name of ['lookup', 'review']) {
+		const cargo = name === 'review';
+		run(
+			app,
+			'run',
+			'absolute-compute',
+			'init',
+			name,
+			...(cargo ? ['--cargo'] : [])
+		);
+		const src = join(app, cargo ? 'review.rust/src/lib.rs' : 'lookup.rs');
+		const template = readFileSync(src, 'utf8');
+		const fn = cargo
+			? 'fn review(value: Result<(String, u32), Issue>) -> Result<(String, u32), Issue> {value}'
+			: 'fn lookup(item:Item) -> Result<(String, u32), Issue> {if item.name.is_empty(){Err(Issue::Empty)} else if item.qty==0{Err(Issue::Invalid(item.name))} else {Ok((item.name,item.qty))}}';
+		writeFileSync(
+			src,
+			template.slice(0, template.lastIndexOf('compute_task! {')) +
+				`include!("${cargo ? '../../' : ''}catalog.types.rs");
+ compute_task! { use Catalog; ${fn} }`
+		);
+		run(app, 'run', 'absolute-compute', 'bind', name);
+		run(app, 'run', 'absolute-compute', 'build', name);
+	}
+	writeFileSync(
+		join(app, 'rich.ts'),
+		`
+import {createPool} from '@absolutejs/compute';
+import lookup from './lookup';
+import review from './review';
+import assert from 'node:assert/strict';
+const pool=createPool({isolation:'process',maxWorkers:1,workerMiB:64,reserveMiB:96});
+try{
+for(const [name,qty,expected] of [
+ ['x',2,{ok:true,value:['x',2]}],
+ ['',1,{ok:false,error:{kind:'Empty'}}],
+ ['☃',0,{ok:false,error:{kind:'Invalid',value:'☃'}}]
+] as const){
+ const result=await pool.run(lookup,{name,qty});
+ assert.deepEqual(result,expected);
+ assert.deepEqual(await pool.run(review,result),expected);
+}
+const range={ok:false,error:{kind:'Range',value:[3,9]}} satisfies import('./review').Input;
+assert.deepEqual(await pool.run(review,range),range);
+// @ts-expect-error missing enum payload
+await assert.rejects(pool.run(review,{ok:false,error:{kind:'Invalid'}}),/Invalid/);
+// @ts-expect-error wrong tuple order
+await assert.rejects(pool.run(review,{ok:true,value:[2,'x']}),/Invalid/);
+}finally{await pool.close();}
+`
+	);
+	run(app, 'rich.ts');
 	run(app, 'run', 'absolute-compute', 'init', 'cargoSum', '--cargo');
 	copyFileSync(
 		join(import.meta.dir, 'nativeCargo.mjs'),
@@ -279,7 +341,7 @@ import invert from './invert';
 import total from './${deployCargo ? 'cargoSum' : 'total'}';
 import threshold from './threshold';
 const {absolutejs}=await prepare();
-const pool=createPool({isolation:'process',maxWorkers:1,timeoutMs:8000});
+const pool=createPool({isolation:'process',maxWorkers:1,sharedMemory:true,timeoutMs:8000});
 const sum=bindTask(pool,total);
 export const server=new Elysia().use(absolutejs)
  .get('/health',()=>String(process.pid))
@@ -312,6 +374,18 @@ import {createPool} from '@absolutejs/compute';
 const pool=createPool({isolation:'process'});
 import packet from './packet';
 import { Elysia } from 'elysia';
+import lookup from './lookup';
+const lookupApp=new Elysia().get('/lookup',()=>pool.run(lookup,{name:'x',qty:1}));
+const lookupClient=treaty<typeof lookupApp>('localhost');
+type Found=NonNullable<Awaited<ReturnType<typeof lookupClient.lookup.get>>['data']>;
+const typedResult:0 extends (1 & Found)?false:Found extends import('./lookup').Output?true:false=true;
+function narrow(item:Found){
+ if(item.ok)return item.value[1].toFixed();
+ if(item.error.kind==='Invalid')return item.error.value.toUpperCase();
+ if(item.error.kind==='Range')return item.error.value[0].toFixed();
+ // @ts-expect-error Empty has no payload
+ return item.error.value;
+}
 const route=new Elysia().get('/packet',async()=> (await pool.run(packet,{items:[],data:new Uint8Array(),samples:new Float64Array(),note:null})).items.map(item=>item.label));
 const client=treaty<typeof route>('localhost');
 type Labels=Awaited<ReturnType<typeof client.packet.get>>['data'];
@@ -339,7 +413,8 @@ pool.run(threshold,{values:new Float32Array(),min:1,enabled:true});
 			'--moduleResolution',
 			'bundler',
 			'run.ts',
-			'eden.ts'
+			'eden.ts',
+			'rich.ts'
 		);
 		await serve(app, [bun, 'run', 'absolute', 'dev', 'server.ts'], true);
 		run(app, 'run', 'absolute', 'prepare', 'server.ts');

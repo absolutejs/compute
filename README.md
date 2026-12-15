@@ -145,6 +145,63 @@ const preview: Uint8Array = report.preview;
   Size the process budget for peak memory. Convert binary data and bigints
   explicitly at JSON boundaries.
 
+### Share Rust types and return typed errors
+
+Use Compute 0.10 and AbsoluteJS beta.511 or later for these types. Generate
+a fresh scaffold with `bun run absolute-compute init lookup`. Save this as
+`catalog.types.rs` beside `lookup.rs`.
+
+```rust
+compute_types! {
+    Catalog;
+    struct Item { name: String, qty: u32 }
+    enum Issue { Empty, Invalid(String) }
+}
+```
+
+Replace the final task block in `lookup.rs` with the following code.
+
+```rust
+include!("catalog.types.rs");
+
+compute_task! {
+    use Catalog;
+    fn lookup(item: Item) -> Result<(String, u32), Issue> {
+        if item.name.is_empty() { return Err(Issue::Empty); }
+        if item.qty == 0 { return Err(Issue::Invalid(item.name)); }
+        Ok((item.name, item.qty))
+    }
+}
+```
+
+Run `bun run absolute-compute bind lookup` and import the default task from
+`./lookup`. Other tasks can include the same declarations. From a sibling
+Cargo task's `src/lib.rs`, use `include!("../../catalog.types.rs");`.
+Development watches sibling `*.types.rs` files. Commit the shared source and
+regenerate every consuming binding after changing the contract.
+
+```ts
+const result = await pool.run(lookup, { name: "tea", qty: 0 });
+if (result.ok) {
+    const [name, qty] = result.value;
+    console.log(name, qty);
+} else if (result.error.kind === "Invalid") {
+    console.log(result.error.value);
+}
+```
+
+- Declare structs first, then enums. Unit variants become `{ kind: 'Empty' }`.
+  A variant with one payload adds `value`. Use a named struct or tuple as
+  that payload for multiple fields. Inline declarations also work in
+  `compute_task!`. Recursive definitions are unsupported.
+- Tuples of one to eight elements map to fixed TypeScript tuples. Unit
+  `()` maps to `null`. Use `Result<(), Issue>` for success without data.
+  `Option<()>` is ambiguous and rejected.
+- Rust `Result<T, E>` maps to `{ ok: true; value: T } | { ok: false; error: E }`
+  in either direction. An `Err` resolves normally, so a Queue handler decides
+  which errors warrant retries. Crashes, invalid inputs and timeouts still
+  reject the call. Return the union from an Elysia route for Eden narrowing.
+
 ### Large buffers and streaming
 
 Use Compute 0.9 or newer and a process pool. For Rust, generate a fresh
@@ -198,6 +255,24 @@ const response = new Response(body);
   `binaryMiB`. The timeout covers each scheduled call. Pass `signal` for
   an end-to-end deadline. Consumer cancellation, pool closure and task
   failures cancel the source and release the reader.
+
+### Optional Linux shared memory
+
+Set `sharedMemory: true` on a process pool alongside `binaryMiB` to try
+anonymous shared memory on Linux x64 or arm64. Transfers over 1 MiB can
+use one unnamed tmpfs file per worker, with request and reply taking
+turns. The receiver copies into private memory and releases the pages.
+There is no persistent path or shared mutable JavaScript array. Smaller
+messages keep the ordinary IPC path. If tmpfs is unavailable or a write
+fails for lack of space, Compute falls back to acknowledged fragments.
+
+Budget up to one additional payload in `/dev/shm` per busy worker.
+The process that writes each direction can incur that memory charge.
+Use streaming when reducing peak memory is the priority. With `metrics: true`,
+inspect `pool.metrics().processes?.[0]?.sharedMemory` for the current worker's
+successful `sentBytes` and `receivedBytes` from the parent's perspective.
+Counters reset on replacement. The [benchmark](benchmarks/binary.md)
+compares latency and memory with the portable transport.
 
 Run `bun run build && bun benchmarks/binary.mjs` for the
 [byte transfer benchmark](benchmarks/binary.md).

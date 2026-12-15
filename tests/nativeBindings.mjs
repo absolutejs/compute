@@ -128,6 +128,32 @@ try {
 	await until(() => read().includes('Input = number'));
 	await assert.rejects(call(16777216), /oversized/);
 	assert.deepEqual(await call(1), new Uint8Array([42]));
+	writeFileSync(
+		'status.types.rs',
+		'compute_types! { StatusTypes; enum Status { Ready, Failed(String) } }'
+	);
+	writeFileSync(
+		'threshold.rs',
+		bridge +
+			'include!("status.types.rs"); compute_task! { use StatusTypes; fn check() -> Result<(), Status> { Err(Status::Ready) } }'
+	);
+	await until(() => read().includes("kind: 'Ready'"));
+	assert.deepEqual(await call(undefined), {
+		ok: false,
+		error: { kind: 'Ready' }
+	});
+	writeFileSync(
+		'status.types.rs',
+		'compute_types! { StatusTypes; enum Status { Added, Ready, Failed(String) } }'
+	);
+	await until(() => read().includes("kind: 'Added'"));
+	assert.deepEqual(await call(undefined), {
+		ok: false,
+		error: { kind: 'Ready' }
+	});
+	change('fn unit() -> Result<(), String> { Ok(()) }');
+	await until(() => read().includes('error: string'));
+	assert.deepEqual(await call(undefined), { ok: true, value: null });
 	change(mixed);
 	await until(() => read() === generated);
 	assert.equal(await call(input), true);

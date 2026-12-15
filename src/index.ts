@@ -56,6 +56,8 @@ export interface PoolOptions extends Budget {
 	binaryMiB?: number;
 	/** Maximum total binary input MiB held by active and queued jobs. Defaults to 64. */
 	bufferedMiB?: number;
+	/** Try anonymous Linux shared memory for bounded byte calls above 1 MiB. */
+	sharedMemory?: boolean;
 	/** Run handlers in reusable Bun child processes. Defaults to worker threads. */
 	isolation?: 'thread' | 'process';
 	/** Hard limits shared by this pool's children. Requires Linux cgroup v2. */
@@ -87,6 +89,8 @@ export function createPool(options: PoolOptions = {}) {
 		options.isolation !== 'process'
 	)
 		throw new TypeError('Expected thread or process isolation');
+	if (options.sharedMemory && options.isolation !== 'process')
+		throw new TypeError('sharedMemory requires process isolation');
 	const processPool = options.isolation === 'process';
 	const ceiling = options.binaryMiB;
 	if (ceiling !== undefined) binaryBudget(ceiling);
@@ -122,6 +126,7 @@ export function createPool(options: PoolOptions = {}) {
 		isolation: options.isolation,
 		processLimits: options.processLimits,
 		monitorProcesses: options.metrics,
+		sharedMemory: options.sharedMemory,
 		waitForReady: options.isolation === 'process',
 		reserveForeground: options.reserveForeground,
 		limit,

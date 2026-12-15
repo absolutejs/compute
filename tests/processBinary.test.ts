@@ -191,3 +191,92 @@ test('cancelling a running stream retires the worker and allows another job', as
 		await pool.close();
 	}
 }, 10000);
+
+import { sharedSlot } from '../src/shared';
+import { fstatSync } from 'node:fs';
+test('process shared transport preserves slices, cancellation, and crash recovery', async () => {
+	const slot = sharedSlot();
+	const pool = createPool({
+		isolation: 'process',
+		sharedMemory: true,
+		binaryMiB: 8,
+		metrics: true,
+		maxWorkers: 1,
+		workerMiB: 64,
+		reserveMiB: 96
+	});
+	try {
+		const input = new Uint8Array(3 * MiB + 11).subarray(5);
+		input[MiB] = 13;
+		input[2 * MiB] = 127;
+		input[input.length - 1] = 99;
+		const output = await pool.run(task, input);
+		expect(output.length).toBe(input.length);
+		expect(output[MiB]).toBe(13);
+		expect(output[2 * MiB]).toBe(127);
+		expect(output.at(-1)).toBe(99);
+		const usage = pool.metrics().processes?.[0]?.sharedMemory;
+		if (slot)
+			expect(usage).toEqual({
+				sentBytes: input.length,
+				receivedBytes: input.length
+			});
+		else expect(usage).toBeUndefined();
+		const controller = new AbortController();
+		const cancelled = pool.run(task, new Uint8Array(8 * MiB), {
+			signal: controller.signal
+		});
+		controller.abort(new Error('interrupt'));
+		await expect(cancelled).rejects.toThrow('interrupt');
+		input[0] = 2;
+		await expect(pool.run(task, input)).rejects.toMatchObject({ code: 'EXIT' });
+		input[0] = 0;
+		expect((await pool.run(task, input)).at(-1)).toBe(99);
+	} finally {
+		slot?.close();
+		await pool.close();
+	}
+}, 20000);
+test('anonymous shared pages released on read and interrupted transfer', async () => {
+	const slot = sharedSlot();
+	if (!slot) return;
+	try {
+		const data = new Uint8Array(3 * MiB);
+		expect(fstatSync(slot.fd).nlink).toBe(0);
+		expect(await slot.put(data)).toBe(true);
+		expect((await slot.take(data.length)).length).toBe(data.length);
+		expect(fstatSync(slot.fd).size).toBe(0);
+		const pending = slot.put(data);
+		slot.close();
+		await expect(pending).rejects.toThrow('Closed');
+		expect(() => fstatSync(slot.fd)).toThrow();
+	} finally {
+		slot.close();
+	}
+});
+test('unavailable shared writes fall back to one sequence of acknowledged fragments', async () => {
+	const slot = sharedSlot();
+	if (!slot) return;
+	try {
+		slot.put = async () => false;
+		const messages: unknown[] = [];
+		const tx = binaryChannel(
+			(message) => messages.push(message),
+			'input',
+			slot
+		);
+		const rx = binaryChannel((message) => messages.push(message), 'value');
+		const input = new Uint8Array(2 * MiB + 1);
+		input[MiB] = 42;
+		await tx.send({ id: 1, binaryMiB: 3, input });
+		expect(messages[0]).toMatchObject({ fragment: 'start' });
+		let value;
+		while (messages.length) {
+			const msg = messages.shift() as { fragment: string };
+			value = msg.fragment === 'ack' ? tx.receive(msg) : rx.receive(msg);
+		}
+		expect((value as { input: Uint8Array }).input[MiB]).toBe(42);
+	} finally {
+		slot.close();
+	}
+});

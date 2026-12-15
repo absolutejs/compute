@@ -6,6 +6,10 @@ const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 type Numeric = keyof typeof arrays;
 type Shape =
+	| { kind: 'tuple'; items: Shape[] }
+	| { kind: 'result'; success: Shape; error: Shape }
+	| { kind: 'unit' }
+	| { kind: 'enum'; variants: [string, Shape | undefined][] }
 	| { kind: 'numeric' | 'buffer'; name: Numeric }
 	| { kind: 'string' | 'boolean' | 'void' }
 	| { kind: 'list' | 'option'; inner: Shape }
@@ -15,6 +19,27 @@ function invalid(): never {
 	throw new RangeError('Invalid or oversized Rust task value');
 }
 
+// Split only at top-level commas. Rust can print nested generics with
+// whitespace, trailing commas, and adjacent closing angle brackets.
+function argumentsOf(text: string) {
+	const parts: string[] = [];
+	const stack: string[] = [];
+	let start = 0;
+	for (let i = 0; i < text.length; i++) {
+		const c = text[i]!;
+		if (c === '<' || c === '(' || c === '[') stack.push(c);
+		else if (c === '>' || c === ')' || c === ']') {
+			if (stack.pop() !== (c === '>' ? '<' : c === ')' ? '(' : '[')) invalid();
+		} else if (c === ',' && !stack.length) {
+			if (i === start) invalid();
+			parts.push(text.slice(start, i));
+			start = i + 1;
+		}
+	}
+	if (stack.length) invalid();
+	if (start < text.length) parts.push(text.slice(start));
+	return parts;
+}
 export function parseWire(signature: string) {
 	if (
 		signature.length > 8192 ||
@@ -26,24 +51,32 @@ export function parseWire(signature: string) {
 	identifier(fn);
 	type Fields = Map<string, string>;
 	const records = new Map<string, Fields>();
+	const enums = new Set<Fields>();
 	const params: Fields = new Map();
 	let fields = params;
 	for (const part of parts) {
-		if (part.startsWith('#')) {
+		if (part.startsWith('#') || part.startsWith('!')) {
 			const name = identifier(part.slice(1));
 			if (
 				records.has(name) ||
 				Object.hasOwn(arrays, name) ||
-				['bool', 'Vec', 'Option', 'String', 'str'].includes(name)
+				['bool', 'Result', 'Vec', 'Option', 'String', 'str'].includes(name)
 			)
 				invalid();
 			fields = new Map();
+			if (part.startsWith('!')) enums.add(fields);
 			records.set(name, fields);
 			continue;
 		}
 		const [raw, ty, ...rest] = part.split(':');
 		const key = identifier(raw);
-		if (!ty || rest.length || fields.has(key)) invalid();
+		if (
+			ty === undefined ||
+			(!ty && !enums.has(fields)) ||
+			rest.length ||
+			fields.has(key)
+		)
+			invalid();
 		fields.set(key, ty);
 	}
 	if (params.size > 8) invalid();
@@ -61,15 +94,43 @@ export function parseWire(signature: string) {
 		if (name === 'String' || name === '&str') return { kind: 'string' };
 		if (name === 'bool') return { kind: 'boolean' };
 		const data = records.get(name);
+		if (data && enums.has(data)) {
+			if (!data.size || (budget -= data.size) < 0) invalid();
+			return {
+				kind: 'enum',
+				variants: Array.from(data, ([key, ty]) => [
+					key,
+					ty ? parse(ty, depth + 1) : undefined
+				])
+			};
+		}
 		if (data) return record(data, depth);
 		const slice = /^&\[(\w+)\]$/.exec(name)?.[1];
 		if (slice && Object.hasOwn(arrays, slice))
 			return { kind: 'buffer', name: slice as Numeric };
-		const generic = /^(Vec|Option)<(.+)>$/.exec(name);
+		if (name.startsWith('(') && name.endsWith(')')) {
+			const args = argumentsOf(name.slice(1, -1));
+			if (!args.length) return { kind: 'unit' };
+			if (args.length > 8) invalid();
+			if (args.length === 1 && !name.endsWith(',)'))
+				return parse(args[0]!, depth + 1);
+			return { kind: 'tuple', items: args.map((t) => parse(t, depth + 1)) };
+		}
+		const generic = /^(Vec|Option|Result)<(.+)>$/.exec(name);
 		if (generic) {
-			const inner = parse(generic[2]!, depth + 1);
+			const args = argumentsOf(generic[2]!);
+			if (generic[1] === 'Result') {
+				if (args.length !== 2) invalid();
+				return {
+					kind: 'result',
+					success: parse(args[0]!, depth + 1),
+					error: parse(args[1]!, depth + 1)
+				};
+			}
+			if (args.length !== 1) invalid();
+			const inner = parse(args[0]!, depth + 1);
 			if (generic[1] === 'Option') {
-				if (inner.kind === 'option') invalid();
+				if (inner.kind === 'option' || inner.kind === 'unit') invalid();
 				return { kind: 'option', inner };
 			}
 			return inner.kind === 'numeric'
@@ -89,6 +150,29 @@ export function parseWire(signature: string) {
 }
 export function sourceType(shape: Shape): string {
 	switch (shape.kind) {
+		case 'unit':
+			return 'null';
+		case 'tuple':
+			return '[' + shape.items.map(sourceType).join(', ') + ']';
+		case 'enum':
+			return shape.variants
+				.map(
+					([name, item]) =>
+						"{ kind: '" +
+						name +
+						"'" +
+						(item ? '; value: ' + sourceType(item) : '') +
+						' }'
+				)
+				.join(' | ');
+		case 'result':
+			return (
+				'{ ok: true; value: ' +
+				sourceType(shape.success) +
+				' } | { ok: false; error: ' +
+				sourceType(shape.error) +
+				' }'
+			);
 		case 'record':
 			return (
 				'{ ' +
@@ -159,6 +243,53 @@ class Frame {
 	}
 	value(shape: Shape, v?: unknown): unknown {
 		switch (shape.kind) {
+			case 'unit': {
+				if (!this.reply && v !== null) invalid();
+				if (this.value({ kind: 'boolean' }, false)) invalid();
+				return null;
+			}
+			case 'tuple': {
+				if (this.reply) return shape.items.map((item) => this.value(item));
+				if (!Array.isArray(v) || v.length !== shape.items.length) invalid();
+				shape.items.forEach((item, i) => this.value(item, v[i]));
+				return;
+			}
+			case 'result': {
+				if (this.reply) {
+					const ok = this.value({ kind: 'boolean' });
+					return ok
+						? { ok: true, value: this.value(shape.success) }
+						: { ok: false, error: this.value(shape.error) };
+				}
+				if (!v || typeof v !== 'object' || !Object.hasOwn(v, 'ok')) invalid();
+				const obj = v as Record<string, unknown>;
+				const ok = this.value({ kind: 'boolean' }, obj.ok);
+				const key = ok ? 'value' : 'error';
+				if (
+					!Object.hasOwn(obj, key) ||
+					Object.hasOwn(obj, ok ? 'error' : 'value')
+				)
+					invalid();
+				this.value(ok ? shape.success : shape.error, obj[key]);
+				return;
+			}
+			case 'enum': {
+				if (this.reply) {
+					const entry = shape.variants[this.count()];
+					if (!entry) invalid();
+					const [kind, item] = entry;
+					return item ? { kind, value: this.value(item) } : { kind };
+				}
+				if (!v || typeof v !== 'object' || !Object.hasOwn(v, 'kind')) invalid();
+				const obj = v as Record<string, unknown>;
+				const tag = shape.variants.findIndex(([name]) => name === obj.kind);
+				if (tag < 0) invalid();
+				const item = shape.variants[tag]![1];
+				if (!!item !== Object.hasOwn(v, 'value')) invalid();
+				this.count(tag);
+				if (item) this.value(item, obj.value);
+				return;
+			}
 			case 'void':
 				return;
 			case 'boolean': {

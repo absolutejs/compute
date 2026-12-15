@@ -1,3 +1,4 @@
+import type { SharedSlot } from './shared.js';
 // A process slot runs one job at a time. Keep at most one IPC fragment
 // outstanding and never send a view backed by the whole payload.
 export const MiB = 1024 ** 2;
@@ -27,7 +28,7 @@ type Packet = {
 	ok?: boolean;
 };
 type Part = {
-	fragment: 'start' | 'next' | 'ack';
+	fragment: 'start' | 'next' | 'ack' | 'shared';
 	job: number;
 	offset: number;
 	chunk?: Uint8Array;
@@ -37,7 +38,8 @@ type Part = {
 const size = MiB;
 export function binaryChannel(
 	write: (message: unknown) => void,
-	key: 'input' | 'value'
+	key: 'input' | 'value',
+	shared?: SharedSlot
 ) {
 	const receiving = key === 'input' ? 'value' : 'input';
 	let tx:
@@ -76,6 +78,22 @@ export function binaryChannel(
 		}
 		const header = { ...packet };
 		delete header[key];
+		if (shared?.enabled) {
+			return shared.put(data).then((sent) => {
+				if (sent)
+					write({
+						fragment: 'shared',
+						header,
+						job: packet.id,
+						total: data.length,
+						offset: 0
+					});
+				else fragments(packet, data, header);
+			});
+		}
+		fragments(packet, data, header);
+	}
+	function fragments(packet: Packet, data: Uint8Array, header: Packet) {
 		tx = {
 			id: packet.id,
 			data,
@@ -120,7 +138,7 @@ export function binaryChannel(
 			write({ fragment: 'next', job, offset, chunk: part });
 			return;
 		}
-		if (fragment === 'start') {
+		if (fragment === 'start' || fragment === 'shared') {
 			if (
 				rx ||
 				tx ||
@@ -137,6 +155,13 @@ export function binaryChannel(
 				active = { id: job, limit: binaryBudget(header.binaryMiB) };
 			}
 			if (!active || active.id !== job || total > active.limit) invalid();
+			if (fragment === 'shared') {
+				if (!shared?.enabled) invalid();
+				return shared.take(total).then((data) => {
+					if (key === 'input') clear();
+					return { ...header, [receiving]: data };
+				});
+			}
 			rx = { header, data: new Uint8Array(total), offset: 0 };
 		} else if (fragment !== 'next') invalid();
 		if (

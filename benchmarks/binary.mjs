@@ -44,8 +44,8 @@ fn invert(data: &[u8]) -> Vec<u8> { data.iter().map(|x| !x).collect() }
 		run(join(root, 'dist/cli.js'), 'build', 'invert');
 		for (const n of [8, 24]) {
 			for (const name of n === 8
-				? ['ordinary', 'bounded', 'stream']
-				: ['bounded', 'stream'])
+				? ['ordinary', 'bounded', 'shared', 'stream']
+				: ['bounded', 'shared', 'stream'])
 				run(import.meta.path, name, String(n), work);
 		}
 	} finally {
@@ -57,6 +57,7 @@ fn invert(data: &[u8]) -> Vec<u8> { data.iter().map(|x| !x).collect() }
 	const task = (await import(join(dir, 'invert.ts'))).default;
 	const pool = createPool({
 		metrics: true,
+		sharedMemory: mode === 'shared',
 		isolation: 'process',
 		maxWorkers: 1,
 		workerMiB: 256,
@@ -99,22 +100,34 @@ fn invert(data: &[u8]) -> Vec<u8> { data.iter().map(|x| !x).collect() }
 					await pool.run(
 						task,
 						new Uint8Array(n * MiB).fill(i),
-						mode === 'bounded' ? { binaryMiB: n } : {}
+						mode === 'bounded' || mode === 'shared' ? { binaryMiB: n } : {}
 					)
 				);
 			assert.equal(received, n * MiB);
 			if (i > 0) times.push(performance.now() - start);
 		}
 		times.sort((a, b) => a - b);
-		console.log(
-			JSON.stringify({
-				mode,
-				MiB: n,
-				medianMs: +((times[2] + times[3]) / 2).toFixed(1),
-				MiBps: Math.round((n * 6000) / times.reduce((a, b) => a + b)),
-				sampledPeakMiB: peak ? Math.ceil(peak / MiB) : null
-			})
-		);
+		const shared = pool.metrics().processes?.[0]?.sharedMemory;
+		if (
+			mode === 'shared' &&
+			(!shared ||
+				shared.sentBytes !== 7 * n * MiB ||
+				shared.receivedBytes !== 7 * n * MiB)
+		) {
+			console.log(
+				'Shared transfer unavailable or partial. Omitted ' + n + ' MiB result.'
+			);
+		} else
+			console.log(
+				JSON.stringify({
+					mode,
+					MiB: n,
+					medianMs: +((times[2] + times[3]) / 2).toFixed(1),
+					MiBps: Math.round((n * 6000) / times.reduce((a, b) => a + b)),
+					maxExtraTmpfsMiB: mode === 'shared' ? n : 0,
+					sampledPeakMiB: peak ? Math.ceil(peak / MiB) : null
+				})
+			);
 	} finally {
 		clearInterval(timer);
 		await pool.close();

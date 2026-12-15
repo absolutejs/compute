@@ -29,6 +29,7 @@ type Settings = {
 	entry: URL;
 	isolation?: 'thread' | 'process';
 	monitorProcesses?: boolean;
+	sharedMemory?: boolean;
 	processLimits?: ProcessLimits;
 	limit: number;
 	reserveForeground?: number | 'auto';
@@ -118,6 +119,9 @@ export function createScheduler<Q extends object, R extends { id: number }>(
 					unexpectedExits: record.unexpectedExits,
 					restarts: record.restarts,
 					state: processState(current),
+					...(options.sharedMemory && current?.worker instanceof ProcessWorker
+						? { sharedMemory: current.worker.sharedStats() }
+						: {}),
 					usage:
 						current?.worker instanceof ProcessWorker
 							? current.worker.usage()
@@ -202,7 +206,12 @@ export function createScheduler<Q extends object, R extends { id: number }>(
 		while (slots.has(index)) index++;
 		const worker =
 			isolation === 'process'
-				? new ProcessWorker(options.entry, !!records, group)
+				? new ProcessWorker(
+						options.entry,
+						!!records,
+						group,
+						options.sharedMemory
+					)
 				: new Worker(options.entry);
 		const events: Pick<EventEmitter, 'on' | 'once'> = worker;
 		const s: Slot<R> = { worker, index, ready: !options.waitForReady };
