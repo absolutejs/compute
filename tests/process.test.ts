@@ -110,7 +110,7 @@ test('cancellation replaces a busy process without retrying or exceeding one slo
 	}
 });
 
-test('a blocking native-style job cannot stall a live Linux scrape', async () => {
+test('a synchronous job cannot stall a live process scrape', async () => {
 	const pool = createPool({
 		isolation: 'process',
 		metrics: true,
@@ -133,9 +133,9 @@ test('a blocking native-style job cannot stall a live Linux scrape', async () =>
 		await active;
 		expect(slot.state).toBe('background');
 		expect(slot.usage!.rssBytes).toBeGreaterThan(0);
-		if (process.platform === 'linux' && slot.usage!.ageSeconds === 0)
-			expect(slot.usage!.cpuSeconds).toBeGreaterThan(before.cpuSeconds);
-		else expect(slot.usage!.ageSeconds).toBeGreaterThan(0);
+		expect(slot.usage!.ageSeconds).toBe(0);
+		expect(slot.usage!.cpuSeconds).toBeGreaterThan(before.cpuSeconds);
+		expect(slot.usage!.rssBytes).toBeGreaterThan(1024 * 1024);
 	} finally {
 		await pool.close();
 	}

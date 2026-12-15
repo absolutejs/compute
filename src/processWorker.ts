@@ -8,10 +8,8 @@ export class ProcessWorker extends EventEmitter {
 	private readonly child: Bun.Subprocess;
 	private sample?: Usage & { at: number };
 	usage() {
-		if (procUnits()) {
-			const usage = liveUsage(this.child.pid);
-			return usage && { ...usage, ageSeconds: 0 };
-		}
+		const usage = liveUsage(this.child.pid);
+		if (usage) return { ...usage, ageSeconds: 0 };
 		if (!this.sample) return;
 		const { rssBytes, cpuSeconds, at } = this.sample;
 		return {

@@ -1,3 +1,4 @@
+import { nativeUsage } from './nativeUsage.js';
 import { readFileSync } from 'node:fs';
 
 // Linux exposes the whole process, including time spent inside blocking FFI.
@@ -26,8 +27,19 @@ export function procUnits() {
 export type Usage = { rssBytes: number; cpuSeconds: number };
 export function liveUsage(pid: number): Usage | undefined {
 	const scale = procUnits();
-	if (!scale) return;
 	try {
+		if (!scale) {
+			const value = nativeUsage(pid);
+			if (
+				value &&
+				Number.isSafeInteger(value.rssBytes) &&
+				value.rssBytes > 0 &&
+				Number.isFinite(value.cpuSeconds) &&
+				value.cpuSeconds >= 0
+			)
+				return value;
+			return;
+		}
 		const line = readFileSync('/proc/' + pid + '/stat', 'utf8');
 		// comm (field 2) can contain whitespace and closing parentheses.
 		const fields = line.slice(line.lastIndexOf(')') + 2).split(' ');
