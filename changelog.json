@@ -6,6 +6,22 @@
 			"changes": [
 				{
 					"kind": "added",
+					"summary": "Isolate typed native tasks in reusable Bun child processes and scaffold, build and check Rust libraries with absolute-compute.",
+					"symbols": [
+						"PoolOptions",
+						"createPool",
+						"createScheduler",
+						"processOnly"
+					]
+				}
+			],
+			"date": "2026-12-15",
+			"version": "0.4.0"
+		},
+		{
+			"changes": [
+				{
+					"kind": "added",
 					"summary": "Expose per-pool capacity gauges, opt-in bounded latency histograms, occupied worker time and task outcomes by foreground and background workload.",
 					"symbols": [
 						"PoolOptions",

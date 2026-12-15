@@ -1,6 +1,6 @@
 # @absolutejs/compute
 
-Run trusted, CPU-intensive TypeScript in a bounded pool of Bun worker threads.
+Run trusted, CPU-intensive tasks in a bounded pool of Bun threads or child processes.
 Prefer a native asynchronous API when one already does the job. Queue owns
 durability, retries and scheduling. Compute owns execution while a caller waits.
 
@@ -19,6 +19,79 @@ export default defineTask(import.meta.url, (values: Float64Array) => {
     return { total };
 });
 ```
+
+## Isolate a native task
+
+Use Compute 0.4.0 or newer and a Rust toolchain. In an existing Bun app,
+scaffold a typed sum over an Int32Array and build it for the current machine.
+
+```sh
+bun add @absolutejs/compute
+bun run absolute-compute init src/backend/nativeSum
+bun run absolute-compute build src/backend/nativeSum
+bun run absolute-compute check src/backend/nativeSum
+```
+
+This creates `nativeSum.ts` and `nativeSum.rs`. The build writes a target-named
+library in `nativeSum.native/`. The sum illustrates the binding, not a reason to
+move small additions across a process boundary. Profile the whole operation.
+
+```ts
+import { bindTask, createPool } from '@absolutejs/compute';
+import nativeSum from './nativeSum';
+
+const pool = createPool({
+    isolation: 'process',
+    maxWorkers: 1,
+    maxPending: 8,
+    timeoutMs: 5000,
+    metrics: true
+});
+export const sum = bindTask(pool, nativeSum);
+const answer: number = await sum.run(new Int32Array([40, 2]));
+// Keep the pool for later requests. On shutdown, await pool.close().
+```
+
+For existing tasks, move library loading and all native calls **inside**
+the handler, wrap it with `processOnly`, and bind it to a process pool.
+The server still imports task modules. Top-level native initialization
+or a native import from the server can still crash it. The generated
+handler rejects direct calls and ordinary thread pools before loading Rust.
+Queue can use the same bound task and the same reservation and metric APIs.
+
+Each slot reuses a Bun child. A child exit rejects the active job with
+`EXIT`. The scheduler can replace it for queued work. It never replays
+the interrupted job. A deadline can win first, including when a crashed
+child stalls in a crash reporter. That returns `TIMEOUT` and kills the
+child. Cancellation also kills the child. The slot stays occupied until
+exit. Make side effects idempotent before enabling external retries.
+
+Process isolation contains native crashes. Children inherit the application's
+permissions and environment. Run only trusted code. Account for each child's
+memory and IPC copies. A pool budget estimates capacity and does not enforce
+a hard memory limit. Process pools reject transfer lists. Thread pools remain
+the default for ordinary tasks.
+
+### Target and deployment checks
+
+Pass `--target aarch64-apple-darwin` to both `build` and `check` to select
+a Rust target explicitly. Supported triples start with `x86_64-` or
+`aarch64-` and end with `unknown-linux-gnu`, `unknown-linux-musl`,
+`apple-darwin` or `pc-windows-msvc`. Install the matching Rust standard
+library, linker and SDK or build on the target host. The CLI uses rustc
+directly for a single dependency-free cdylib.
+
+The build, check command and generated loader verify a regular file, target
+name, binary format and CPU before loading. For existing thin libraries,
+import `verifyNativeLibrary(path)` from `@absolutejs/compute/native`.
+Headers cannot prove ABI compatibility, symbol availability or provenance.
+Test on the deployment host and sign the release.
+
+AbsoluteJS 0.20.0-beta.505 and newer package the sibling directory. Build
+the Rust task before `absolute prepare` or `absolute compile` and restart
+existing pools after a library change. A standalone binary reuses its own
+Bun runtime for children. No separate Rust or Bun installation is required
+on the server. The host still needs any dynamically linked system libraries.
 
 ## Use with Elysia 2 and Eden
 
@@ -224,7 +297,7 @@ are isolated, and shutdown does not wait for asynchronous exporters.
   worker. A native call can delay exit. A retiring worker still occupies its
   slot. Idle workers retire after `idleMs` (default 10000).
 - `pool.stats()` reports limit, workers, active, pending and closed.
-- Use structured-cloneable data. For large input buffers pass
+- Use structured-cloneable data. For large thread-pool input buffers pass
   `{ transfer: [buffer] }` to give up ownership immediately. Results are cloned.
   Only pass task definitions imported from trusted files. Never accept a
   task URL from a request. Worker threads share process privileges.
