@@ -1,6 +1,13 @@
 #!/usr/bin/env bun
+import { rust } from './scaffold.js';
 import {
-	existsSync,
+	bindingSource,
+	planBinding,
+	checkBinding,
+	generatedTask
+} from './bindings.js';
+import {
+	readFileSync,
 	lstatSync,
 	mkdirSync,
 	mkdtempSync,
@@ -9,46 +16,15 @@ import {
 	writeFileSync
 } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
-import { buildRustTask, rustTaskSource } from './build.js';
+import { compileRust, rustTaskSource } from './compileRust.js';
 import { filename, hostTarget, nativeLibrary } from './native.js';
 
 const usage =
-	'absolute-compute init <task> [--cargo] | build <task> [--target <rust-triple>] | check <task> [--target <rust-triple>]';
-const rust = `// The caller passes one contiguous Int32Array. No pointer survives the call.
-#[no_mangle]
-pub unsafe extern "C" fn sum(ptr: *const i32, len: u32) -> f64 {
-    if len == 0 { return 0.0; }
-    let values = std::slice::from_raw_parts(ptr, len as usize);
-    values.iter().map(|&value| value as i64).sum::<i64>() as f64
-}
-`;
-function taskSource(name: string) {
-	return `import { defineTask, processOnly } from '@absolutejs/compute';
-import { nativeLibrary } from '@absolutejs/compute/native';
-import { dlopen, ptr } from 'bun:ffi';
-
-function load() {
- return dlopen(nativeLibrary(import.meta.dir, '${name}'), {
-  sum: { args: ['ptr', 'u32'], returns: 'f64' }
- });
-}
-
-// Absolute dev checks the binding in a disposable process before switching.
-export const checkNativeBinding = processOnly(() => {
- load().close();
-});
-
-let library: ReturnType<typeof load> | undefined;
-export default defineTask(import.meta.url, processOnly((values: Int32Array) => {
- if (!(values instanceof Int32Array) || values.length > 1_000_000)
-  throw new RangeError('Expected at most one million signed 32-bit integers');
- library ??= load();
- return values.length ? library.symbols.sum(ptr(values), values.length) : 0;
-}));
-`;
-}
+	'absolute-compute init <task> [--cargo] | bind <task> [--check] | build <task> [--target <rust-triple>] | check <task> [--target <rust-triple>]';
 function main() {
 	const [command, input, ...args] = process.argv.slice(2);
+	const check =
+		command === 'bind' && args.length === 1 && args[0] === '--check';
 	const cargo =
 		command === 'init' && args.length === 1 && args[0] === '--cargo';
 	if (command === '--help') {
@@ -58,8 +34,9 @@ function main() {
 	if (
 		!input ||
 		!command ||
-		!['init', 'build', 'check'].includes(command) ||
+		!['init', 'bind', 'build', 'check'].includes(command) ||
 		(!cargo &&
+			!check &&
 			args.length &&
 			(command === 'init' || args.length !== 2 || args[0] !== '--target'))
 	)
@@ -76,7 +53,11 @@ function main() {
 			if (lstatSync(path + suffix, { throwIfNoEntry: false }))
 				throw Error('Refusing to overwrite ' + path + suffix);
 		mkdirSync(dir, { recursive: true });
-		writeFileSync(path + '.ts', taskSource(name), { flag: 'wx' });
+		writeFileSync(
+			path + '.ts',
+			bindingSource(path + '.ts', 'sum|f64|values:&i32').text,
+			{ flag: 'wx' }
+		);
 		if (cargo) {
 			const root = path + '.rust';
 			mkdirSync(root);
@@ -127,28 +108,44 @@ version = "0.1.0"
 		return;
 	}
 	const target = args[1] ?? hostTarget();
+	const task = path + '.ts';
 	const file = filename(target);
-	if (command === 'build') {
+	if (command === 'build' || command === 'bind') {
 		const source = rustTaskSource(path + '.ts');
-		if (!existsSync(path + '.ts') || !source)
+		if (
+			!source ||
+			(command === 'build' &&
+				!lstatSync(task, { throwIfNoEntry: false })?.isFile())
+		)
 			throw Error('Expected task .ts and .rs or .rust/Cargo.toml for ' + path);
 		const folder = path + '.native';
 		const stat = lstatSync(folder, { throwIfNoEntry: false });
 		if (stat && !stat.isDirectory())
 			throw Error('Invalid native directory: ' + folder);
-		const { bytes } = buildRustTask(source, target);
+		const { bytes } = compileRust(source, target);
+		const plan = planBinding(task, bytes, command === 'bind');
+		if (check && plan)
+			throw Error('Stale Rust binding. Run absolute-compute bind ' + task);
+		if (command === 'bind') {
+			plan?.write();
+			console.log((plan ? 'Generated ' : 'Verified ') + task);
+			return;
+		}
 		mkdirSync(folder, { recursive: true });
 		const destination = join(folder, file);
 		const temporary = mkdtempSync(join(dir, '.absolute-native-'));
 		try {
 			const staged = join(temporary, file);
 			writeFileSync(staged, bytes);
+			plan?.write();
 			renameSync(staged, destination);
 		} finally {
 			rmSync(temporary, { recursive: true, force: true });
 		}
 	}
-	console.log('Verified ' + nativeLibrary(dir, name, target));
+	const library = nativeLibrary(dir, name, target);
+	if (generatedTask(task)) checkBinding(task, readFileSync(library));
+	console.log('Verified ' + library);
 }
 try {
 	main();

@@ -16,6 +16,7 @@ const wrapper = readFileSync('total.ts', 'utf8');
 writeFileSync(
 	'total.ts',
 	wrapper
+		.slice(wrapper.indexOf('\n') + 1)
 		.replace(
 			'load().close();',
 			`

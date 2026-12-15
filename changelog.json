@@ -6,6 +6,16 @@
 			"changes": [
 				{
 					"kind": "added",
+					"summary": "Generate TypeScript tasks and Bun FFI calls from compiler-emitted Rust signatures, reload verified changes and reject stale bindings."
+				}
+			],
+			"date": "2026-12-15",
+			"version": "0.7.0"
+		},
+		{
+			"changes": [
+				{
+					"kind": "added",
 					"summary": "Scaffold, build and hot reload locked Cargo projects with multi-file Rust tasks and crate dependencies.",
 					"symbols": [
 						"rustTaskSource",

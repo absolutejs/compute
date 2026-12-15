@@ -1,3 +1,4 @@
+import { generatedTask, planBinding } from './bindings.js';
 import { lstatSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -164,7 +165,7 @@ function watchTask(url: string, task: string, source: string) {
 	async function build() {
 		if (stopped) return;
 		const before = inputStamp();
-		const hash = (attempted = digest());
+		let hash = (attempted = digest());
 		function obsolete() {
 			if (stopped) return true;
 			// Even a save followed by an undo can race rustc opening the file.
@@ -188,7 +189,21 @@ function watchTask(url: string, task: string, source: string) {
 			if (obsolete()) return;
 			verifyNativeLibrary(path, target);
 			// Import only in a throwaway process. Never load FFI in the dev server.
-			if (
+			const binding = generatedTask(task)
+				? planBinding(task, readFileSync(path))
+				: undefined;
+			if (binding) {
+				await run([
+					process.execPath,
+					'--no-env-file',
+					'-e',
+					"import {dlopen} from 'bun:ffi';dlopen(" +
+						JSON.stringify(path) +
+						',' +
+						JSON.stringify(binding.spec) +
+						').close()'
+				]);
+			} else if (
 				new Bun.Transpiler({ loader: 'ts' })
 					.scan(readFileSync(task, 'utf8'))
 					.exports.includes('checkNativeBinding')
@@ -205,6 +220,10 @@ function watchTask(url: string, task: string, source: string) {
 				]);
 			}
 			if (obsolete()) return;
+			if (binding) {
+				binding.write();
+				hash = attempted = digest();
+			}
 			const previous = current;
 			current = { library: candidate, path, hash };
 			candidate = undefined;

@@ -1,34 +1,15 @@
-import { rustBuild } from './rust.js';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { join, resolve } from 'node:path';
-import { tmpdir } from 'node:os';
-import { filename, hostTarget, verifyNativeLibrary } from './native.js';
+import { basename, dirname, resolve } from 'node:path';
+import { compileRust } from './compileRust.js';
+import { checkBinding } from './bindings.js';
 
-/** Compile a .rs file or locked Cargo.toml into a cdylib without changing the source directory. */
-export function buildRustTask(input: string, target = hostTarget()) {
-	const source = resolve(input);
-	const file = filename(target);
-	const staging = mkdtempSync(join(tmpdir(), 'absolute-rust-'));
-	try {
-		const out = join(staging, file);
-		const { cmd, finish } = rustBuild(source, target, out);
-		const build = Bun.spawnSync(cmd, {
-			stdout: 'inherit',
-			stderr: 'inherit'
-		});
-		if (!build.success)
-			throw Error(
-				'Rust build failed for ' +
-					source +
-					' on ' +
-					target +
-					'. Check Cargo or rustc, the installed target and the target linker.'
-			);
-		finish?.();
-		verifyNativeLibrary(out, target);
-		return { file, bytes: readFileSync(out) };
-	} finally {
-		rmSync(staging, { recursive: true, force: true });
-	}
-}
 export { rustTaskSource } from './rust.js';
+
+/** Build without source writes. Reject stale generated bindings before packaging. */
+export function buildRustTask(input: string, target?: string) {
+	const result = compileRust(input, target);
+	const source = resolve(input);
+	const base = basename(source) === 'Cargo.toml' ? dirname(source) : source;
+	if (base.endsWith('.rs') || base.endsWith('.rust'))
+		checkBinding(base.replace(/\.(rs|rust)$/, '.ts'), result.bytes);
+	return result;
+}

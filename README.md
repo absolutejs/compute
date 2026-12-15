@@ -22,7 +22,7 @@ export default defineTask(import.meta.url, (values: Float64Array) => {
 
 ## Isolate a native task
 
-Use Compute 0.4.0 or newer and a Rust toolchain. In an existing Bun app,
+Use Compute 0.7.0 or newer and current stable Rust. In an existing Bun app,
 scaffold a typed sum over an Int32Array and build it for the current machine.
 
 ```sh
@@ -66,19 +66,60 @@ Queued calls use the version available when a worker takes them. A failed
 build leaves the last working library in place. Without one, calls reject
 until you correct the source. Close pools to release watchers and files.
 
-New scaffolds also export `checkNativeBinding`. For an older scaffold,
-add this beside its existing `load` function to check exported symbol
-names in a disposable process before switching.
+### Generate the binding from Rust
+
+In new single-file and Cargo tasks, edit the `compute_task!` block at
+the end of the Rust source. The macro emits the native entry point and
+signature together. Compute reads that signature from the compiled library
+without loading foreign code in your server or executing a cross build.
+
+```rust
+compute_task! {
+    fn qualifies(values: &[u16], min: u32, enabled: bool) -> bool {
+        enabled && values.iter().map(|v| *v as u32).sum::<u32>() >= min
+    }
+}
+```
+
+```sh
+bun run absolute-compute bind src/backend/nativeSum
+# CI can verify the committed binding without rewriting it
+bun run absolute-compute bind src/backend/nativeSum --check
+```
+
+The generated file exports `Input`, `Output` and a default task. Use the
+same pool as above. TypeScript checks argument names and types, the worker
+checks ranges before FFI, and Eden infers the route result.
 
 ```ts
-export const checkNativeBinding = processOnly(() => {
-    load().close();
+const allowed: boolean = await pool.run(nativeSum, {
+    values: new Uint16Array([20, 22]), min: 42, enabled: true
 });
 ```
 
-This check cannot verify a Rust function signature or its behavior.
-Keep the FFI declaration in sync. For a standalone `.rs` task, keep the Rust
-code in that file. Use a Cargo task below for dependencies and modules.
+- Use one function per task and up to eight arguments. Pass a single
+  argument directly, multiple arguments as a named object, or `undefined`
+  for no arguments. Use ASCII identifiers of up to 64 characters.
+- Scalars are `bool`, `i8`, `u8`, `i16`, `u16`, `i32`, `u32`, `i64`, `u64`,
+  `f32` and `f64`. Use `bigint` for 64-bit integers and encode them
+  explicitly for JSON. Return one scalar.
+- The first parameter may be a borrowed numeric slice. Pass its matching
+  typed array with up to one million elements. The worker supplies the
+  pointer and length. Strings, owned buffers and arbitrary structs require
+  a custom binding.
+
+Commit the generated TypeScript with the Rust source. Exclude that file
+from automatic formatting. `absolute dev` updates it after a successful
+build and symbol check on a used task. `absolute-compute build` updates
+the binding and local library. `bind` updates only TypeScript. Run it
+before typechecking an unused or changed task. AbsoluteJS beta.509 and
+later reject stale generated bindings during prepare and compile.
+
+Hand-written bindings keep working. To migrate an older task, scaffold
+a new name, move the computation into its macro block, then switch the
+import. Compute refuses to replace manual or locally edited TypeScript.
+Review and save any edits separately before removing a generated file
+and recreating it with `bind`. Manual FFI still needs matching declarations.
 The compiler and binding check are development tools outside worker cgroups.
 
 For existing tasks, move library loading and all native calls **inside**
@@ -103,7 +144,7 @@ the default for ordinary tasks.
 
 ### Use crates and multiple Rust files
 
-With Compute 0.6.0, install Rust with Cargo and scaffold a library project
+With Compute 0.6.0 or later, install Rust with Cargo and scaffold a library project
 beside the typed task. Keep using the same process pool and Eden routes.
 
 ```sh

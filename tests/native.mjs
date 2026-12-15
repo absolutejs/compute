@@ -64,12 +64,17 @@ async function serve(cwd, cmd, dev = false) {
 		}
 		const pid = await (await get('health')).text();
 		assert.equal(await (await get('sum')).text(), '42');
+		assert.equal(await (await get('threshold')).text(), 'true');
 		if (dev) {
 			const path = join(
 				cwd,
 				deployCargo ? 'cargoSum.rust/offset/src/lib.rs' : 'total.rs'
 			);
 			const original = readFileSync(path, 'utf8');
+			const threshold = join(cwd, 'threshold.rs');
+			const code = readFileSync(threshold, 'utf8');
+			const binding = join(cwd, 'threshold.ts');
+			const wrapper = readFileSync(binding, 'utf8');
 			try {
 				writeFileSync(path, original.replace('as f64', 'as f64 + 1.0'));
 				let value = '';
@@ -79,10 +84,32 @@ async function serve(cwd, cmd, dev = false) {
 					assert.ok(['42', '43'].includes(value), value);
 				}
 				assert.equal(value, '43');
+				// Change the actual ABI. Observe the regenerated TS binding and both
+				// generations through the running Elysia route.
+				writeFileSync(
+					threshold,
+					code.replace(
+						/-> bool \{ enabled && [^}]+\}/,
+						'-> u32 { if enabled && !values.is_empty() { min } else { 0 } }'
+					)
+				);
+				let next = '';
+				for (let i = 0; i < 150 && next !== '42'; i++) {
+					await Bun.sleep(100);
+					next = await (await get('threshold')).text();
+					assert.ok(['true', '42'].includes(next), next);
+				}
+				assert.equal(next, '42');
+				assert.match(readFileSync(binding, 'utf8'), /Output = number/);
+				await Bun.sleep(500);
+				assert.equal(await (await get('threshold')).text(), '42');
+				console.log('Live Rust return type changed from bool to u32');
 				assert.equal(await (await get('health')).text(), pid);
 				console.log('Rust reloaded without restarting Elysia', pid);
 			} finally {
 				writeFileSync(path, original);
+				writeFileSync(threshold, code);
+				writeFileSync(binding, wrapper);
 			}
 			return;
 		}
@@ -127,7 +154,7 @@ try {
 				...(deployed
 					? {
 							'@absolutejs/absolute':
-								process.env.COMPUTE_TEST_ABSOLUTE ?? '0.20.0-beta.507',
+								process.env.COMPUTE_TEST_ABSOLUTE ?? '0.20.0-beta.508',
 							elysia: '2.0.0-rc.1',
 							'@elysia/eden': '2.0.0-rc.1',
 							typescript: '5.9.3',
@@ -170,6 +197,12 @@ try {
 `
 	);
 	run(app, 'run.ts');
+	run(app, 'run', 'absolute-compute', 'init', 'threshold');
+	copyFileSync(
+		join(import.meta.dir, 'nativeBindings.mjs'),
+		join(app, 'bindings.mjs')
+	);
+	run(app, 'bindings.mjs');
 	run(app, 'run', 'absolute-compute', 'init', 'cargoSum', '--cargo');
 	copyFileSync(
 		join(import.meta.dir, 'nativeCargo.mjs'),
@@ -192,12 +225,14 @@ import {networking,prepare} from '@absolutejs/absolute';
 import {Elysia} from 'elysia';
 import {createPool,bindTask} from '@absolutejs/compute';
 import total from './${deployCargo ? 'cargoSum' : 'total'}';
+import threshold from './threshold';
 const {absolutejs}=await prepare();
 const pool=createPool({isolation:'process',maxWorkers:1,timeoutMs:8000});
 const sum=bindTask(pool,total);
 export const server=new Elysia().use(absolutejs)
  .get('/health',()=>String(process.pid))
  .get('/sum',()=>sum.run(new Int32Array([40,2])))
+ .get('/threshold',()=>pool.run(threshold,{values:new Uint16Array([42]),min:42,enabled:true}))
  .get('/exit',()=>sum.run(new Int32Array([-998])).catch(error=>error.code))
  .get('/crash',()=>sum.run(new Int32Array([-999])).catch(error=>error.code))
  .onStop(()=>pool.close())
@@ -213,6 +248,16 @@ const api=treaty<typeof server>('localhost');
 type Result=Awaited<ReturnType<typeof api.sum.get>>['data'];
 type Exact<T>=0 extends (1 & T)?false:[T] extends [number|null]?[number|null] extends [T]?true:false:false;
 const typed:Exact<Result>=true;
+type Flag=Awaited<ReturnType<typeof api.threshold.get>>['data'];
+const exact:0 extends (1 & Flag)?false:[Flag] extends [boolean|null]?[boolean|null] extends [Flag]?true:false:false=true;
+import threshold from './threshold';
+import {createPool} from '@absolutejs/compute';
+const pool=createPool({isolation:'process'});
+const ok:Promise<boolean>=pool.run(threshold,{values:new Uint16Array(),min:1,enabled:true});
+ // @ts-expect-error Missing required argument
+pool.run(threshold,{values:new Uint16Array(),min:1});
+ // @ts-expect-error Wrong typed array
+pool.run(threshold,{values:new Float32Array(),min:1,enabled:true});
 `
 		);
 		run(
