@@ -1,3 +1,4 @@
+import type { createWorkerGroup } from './processLimits.js';
 import { liveUsage, procUnits, type Usage } from './processMetrics.js';
 import { EventEmitter } from 'node:events';
 import { fileURLToPath } from 'node:url';
@@ -18,10 +19,15 @@ export class ProcessWorker extends EventEmitter {
 			ageSeconds: (performance.now() - at) / 1000
 		};
 	}
-	constructor(entry: URL, monitor = false) {
+	constructor(
+		entry: URL,
+		monitor = false,
+		group?: ReturnType<typeof createWorkerGroup>
+	) {
 		const portable = monitor && !procUnits();
 		super();
 		this.child = Bun.spawn({
+			...(group ? { cgroup: group.fd } : {}),
 			cmd: [process.execPath, '--no-env-file', fileURLToPath(entry)],
 			// A compiled Absolute server can reuse its embedded Bun runtime.
 			env: {
@@ -59,6 +65,14 @@ export class ProcessWorker extends EventEmitter {
 				this.emit('exit');
 			}
 		});
+		if (group) {
+			try {
+				group.verify(this.child.pid);
+			} catch (error) {
+				this.terminate();
+				throw error;
+			}
+		}
 	}
 	postMessage(message: unknown) {
 		this.child.send(message);

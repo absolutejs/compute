@@ -1,3 +1,4 @@
+import { createWorkerGroup, type ProcessLimits } from './processLimits.js';
 import type { EventEmitter } from 'node:events';
 import { ProcessWorker } from './processWorker.js';
 import { Worker } from 'node:worker_threads';
@@ -28,6 +29,7 @@ type Settings = {
 	entry: URL;
 	isolation?: 'thread' | 'process';
 	monitorProcesses?: boolean;
+	processLimits?: ProcessLimits;
 	limit: number;
 	reserveForeground?: number | 'auto';
 	idleMs: number;
@@ -92,12 +94,17 @@ export function createScheduler<Q extends object, R extends { id: number }>(
 	const idle = integer('idleMs', options.idleMs, 0);
 	const maxPending = integer('maxPending', options.maxPending, 0);
 	const startupMs = integer('startupMs', options.startupMs ?? 30000);
+	const isolation = options.isolation;
+	const group =
+		options.processLimits === undefined
+			? undefined
+			: createWorkerGroup(options.processLimits, isolation);
 	let foregroundBusyMs = 0;
 	let backgroundBusyMs = 0;
 	const slots = new Map<number, Slot<R>>();
 	// Keep one record per slot ever occupied, bounded by the pool limit.
 	const records =
-		options.monitorProcesses && options.isolation === 'process'
+		options.monitorProcesses && isolation === 'process'
 			? new Map<number, ProcessRecord>()
 			: undefined;
 	function processStats() {
@@ -126,6 +133,7 @@ export function createScheduler<Q extends object, R extends { id: number }>(
 	const stopped = new Promise<void>((resolve) => {
 		resolveClose = resolve;
 	});
+	const cleaned = group ? stopped.then(() => group.close()) : stopped;
 	const stats = () => ({
 		limit,
 		workers: slots.size,
@@ -193,8 +201,8 @@ export function createScheduler<Q extends object, R extends { id: number }>(
 		let index = 0;
 		while (slots.has(index)) index++;
 		const worker =
-			options.isolation === 'process'
-				? new ProcessWorker(options.entry, !!records)
+			isolation === 'process'
+				? new ProcessWorker(options.entry, !!records, group)
 				: new Worker(options.entry);
 		const events: Pick<EventEmitter, 'on' | 'once'> = worker;
 		const s: Slot<R> = { worker, index, ready: !options.waitForReady };
@@ -324,7 +332,7 @@ export function createScheduler<Q extends object, R extends { id: number }>(
 		const ms = opts.timeoutMs ?? options.timeoutMs;
 		if (ms !== undefined) integer('timeoutMs', ms);
 		const transfer = opts.transfer ?? [];
-		if (options.isolation === 'process' && transfer.length)
+		if (isolation === 'process' && transfer.length)
 			throw new TypeError(
 				'Process pools copy buffers and do not support transfer lists'
 			);
@@ -387,7 +395,7 @@ export function createScheduler<Q extends object, R extends { id: number }>(
 			release(s, { error });
 		}
 		if (!slots.size) resolveClose();
-		return stopped;
+		return cleaned;
 	}
 	// Preserve in-flight jobs and the pending FIFO. The exit listener frees
 	// capacity before a replacement can start, including during rapid edits.
@@ -397,5 +405,13 @@ export function createScheduler<Q extends object, R extends { id: number }>(
 			else if (slot.ready) retire(slot);
 		}
 	}
-	return { submit, stats, capacityStats, processStats, close, recycle };
+	return {
+		submit,
+		stats,
+		capacityStats,
+		processStats,
+		processGroupStats: group?.stats,
+		close,
+		recycle
+	};
 }

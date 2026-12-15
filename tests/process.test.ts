@@ -140,3 +140,31 @@ test('a synchronous job cannot stall a live process scrape', async () => {
 		await pool.close();
 	}
 });
+
+test('hard limits fail closed outside a delegated Linux worker group', () => {
+	const processLimits = { parent: '/tmp', cpuPercent: 50 };
+	expect(() => createPool({ processLimits })).toThrow('isolation');
+	const options = { isolation: 'process' } as const;
+	expect(() => createPool({ ...options, processLimits })).toThrow('cgroup v2');
+	if (process.platform === 'linux') {
+		expect(() =>
+			createPool({ ...options, processLimits: { parent: '/tmp' } })
+		).toThrow('Specify');
+		expect(() =>
+			createPool({
+				...options,
+				processLimits: { parent: 'relative', maxTasks: 20 }
+			})
+		).toThrow('absolute');
+		for (const invalid of [0, -1, 0.25, NaN, Infinity]) {
+			for (const field of ['memoryMiB', 'cpuPercent', 'maxTasks']) {
+				expect(() =>
+					createPool({
+						...options,
+						processLimits: { ...processLimits, [field]: invalid }
+					})
+				).toThrow(field);
+			}
+		}
+	}
+});

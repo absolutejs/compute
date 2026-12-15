@@ -4,6 +4,8 @@ import {
 	type ScheduleTiming,
 	type RunOptions as ScheduleOptions
 } from './scheduler.js';
+import type { ProcessLimits } from './processLimits.js';
+export type { ProcessLimits } from './processLimits.js';
 import { createMeasurements } from './metrics.js';
 export { ComputeError } from './scheduler.js';
 import { capacity, integer, type Budget } from './budget.js';
@@ -47,6 +49,8 @@ export function processOnly<I, O>(handler: (input: I) => O) {
 export interface PoolOptions extends Budget {
 	/** Run handlers in reusable Bun child processes. Defaults to worker threads. */
 	isolation?: 'thread' | 'process';
+	/** Hard limits shared by this pool's children. Requires Linux cgroup v2. */
+	processLimits?: ProcessLimits;
 	/** Collect bounded outcomes, timings and process worker samples. */
 	metrics?: boolean;
 	/** Best effort. Observers receive no inputs, outputs, module paths or errors. */
@@ -85,6 +89,7 @@ export function createPool(options: PoolOptions = {}) {
 	>({
 		entry,
 		isolation: options.isolation,
+		processLimits: options.processLimits,
 		monitorProcesses: options.metrics,
 		waitForReady: options.isolation === 'process',
 		reserveForeground: options.reserveForeground,
@@ -113,6 +118,7 @@ export function createPool(options: PoolOptions = {}) {
 		return {
 			...capacity,
 			processes: scheduler.processStats(),
+			processGroup: measurements ? scheduler.processGroupStats?.() : undefined,
 			timings: measurements
 				? {
 						...measurements.snapshot(),

@@ -4,8 +4,11 @@ export default defineTask(
 	processOnly(
 		async (input: {
 			value: Uint8Array;
-			action?: 'exit' | 'hang' | 'throw' | 'busy';
+			action?: 'exit' | 'hang' | 'throw' | 'busy' | 'exceedMemory';
 		}) => {
+			// A single bounded allocation in the delegated 128 MiB integration group.
+			if (input.action === 'exceedMemory')
+				new Uint8Array(144 * 1024 ** 2).fill(1);
 			if (input.action === 'busy') {
 				const until = performance.now() + 300;
 				while (performance.now() < until) {}
