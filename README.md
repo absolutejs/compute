@@ -227,10 +227,11 @@ A handler exception alone does not retire the child.
 
 When available, `usage` contains `rssBytes`, cumulative user and system
 `cpuSeconds` for the current child, and `ageSeconds` since sampling.
-Linux x64 and arm64 read procfs on demand, even inside a synchronous native
-call. Other hosts, including those without readable auxiliary vectors, use
-samples received at startup and on replies. Check the age during long calls.
-Missing reads omit usage. RSS includes shared pages and is approximate.
+The parent reads Linux procfs, macOS task information or Windows process
+counters on demand, even while synchronous native code is running. The
+macOS and Windows bindings use Bun FFI on x64 and arm64. If access is
+restricted, a reading can be absent or come from the latest startup or
+reply sample. Check its age before interpreting it. RSS includes shared pages and is approximate.
 No process IDs, task arguments or error strings are collected. Thread pools
 and pools with metrics off omit process readings.
 
@@ -302,6 +303,53 @@ inputs, outputs and exception details. Keep labels free of user data.
 Observers run on the caller thread. Keep them lightweight. Their errors
 are isolated, and shutdown does not wait for asynchronous exporters.
 
+## Enforce process limits on Linux
+
+Use Compute 0.5.2+ with Bun 1.4.2+ and a delegated cgroup v2 directory.
+Keep the server in a separate leaf below that directory. Enable the
+requested controllers in the parent's `cgroup.subtree_control`. Supply
+the parent path from trusted deployment configuration.
+
+```ts
+import { createPool } from '@absolutejs/compute';
+
+const parent = process.env.COMPUTE_CGROUP_PARENT;
+if (!parent) throw Error('Set COMPUTE_CGROUP_PARENT');
+const pool = createPool({
+    isolation: 'process',
+    metrics: true,
+    maxWorkers: 2,
+    processLimits: { parent, memoryMiB: 384, cpuPercent: 100, maxTasks: 64 }
+});
+// On shutdown, drain Queue and await pool.close().
+```
+
+Compute creates one private child group per pool, applies and reads back
+the limits, and passes its descriptor to Bun at each spawn. It verifies
+membership before sending work. The HTTP process and pending payloads
+stay outside that group. Cluster replicas each have their own pool.
+Use at least one positive integer limit.
+
+- `memoryMiB` caps memory charged to the group and disables swap. An
+  out-of-memory kill can reject the active call with `EXIT`.
+- `cpuPercent` sets CPU bandwidth across the group. 100 allows one core
+  on average, 50 allows half, and 200 allows two. Throttling can increase latency.
+- `maxTasks` counts kernel tasks, including runtime threads and descendants.
+  Leave room for Bun to start each worker.
+
+Limits require process isolation on Linux. Missing delegation, inaccessible
+controls and invalid settings fail setup. A failed worker launch rejects
+with `STARTUP`. Compute never retries an interrupted call. These limits
+constrain trusted work. They do not sandbox code with the server's privileges.
+Do not leave detached descendants running. They can keep the group alive
+and prevent `close()` from removing it.
+
+With metrics enabled, `pool.metrics().processGroup` reports charged memory,
+task count, OOM kills, throttled periods and task creation rejections when
+available. Metrics 0.6.2+ exports those readings. The
+[delegated service test](tests/processLimits.integration.ts) and
+[workflow](.github/workflows/native.yml) show an isolated systemd setup.
+
 ## Capacity and failures
 
 - The default cap is 4 workers with a 512 MiB total estimate and 128 MiB per
@@ -310,7 +358,7 @@ are isolated, and shutdown does not wait for asynchronous exporters.
   cap by `ABSOLUTE_CLUSTER_WORKERS` (or explicit `processes`), rounding down.
   If fewer than one worker fits per process, runs reject with `NO_CAPACITY`.
   A separate Queue process may be preferable on a fully occupied cluster.
-- These estimates guide sizing. Use operating system limits for enforcement.
+- These estimates guide sizing. Use `processLimits` for hard Linux pool limits.
   Bound input sizes separately. Each pool calculates its own budget.
 - The default pending limit is 32 jobs per pool. Handle `ComputeError` codes
   `OVERLOADED` and `NO_CAPACITY` at your HTTP boundary, for example with 503.

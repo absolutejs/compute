@@ -6,6 +6,23 @@
 			"changes": [
 				{
 					"kind": "added",
+					"summary": "Sample busy macOS and Windows workers and enforce per-pool CPU, memory and kernel task limits in delegated Linux cgroups.",
+					"symbols": [
+						"createPool",
+						"compute",
+						"createScheduler",
+						"PoolOptions",
+						"ProcessLimits"
+					]
+				}
+			],
+			"date": "2026-12-15",
+			"version": "0.5.2"
+		},
+		{
+			"changes": [
+				{
+					"kind": "added",
 					"summary": "Report bounded worker state, CPU, resident memory and replacement counts for monitored process pools.",
 					"symbols": [
 						"createPool",
