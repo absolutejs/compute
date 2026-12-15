@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { configure } from './workspace.js';
 import { rust } from './scaffold.js';
 import {
 	bindingSource,
@@ -20,11 +21,15 @@ import { compileRust, rustTaskSource } from './compileRust.js';
 import { filename, hostTarget, nativeLibrary } from './native.js';
 
 const usage =
-	'absolute-compute init <task> [--cargo] | bind <task> [--check] | build <task> [--target <rust-triple>] | check <task> [--target <rust-triple>]';
+	'absolute-compute init <task> [--cargo|--workspace] | upgrade <task> [--check] | bind <task> [--check] | build <task> [--target <rust-triple>] | check <task> [--target <rust-triple>]';
 function main() {
 	const [command, input, ...args] = process.argv.slice(2);
 	const check =
-		command === 'bind' && args.length === 1 && args[0] === '--check';
+		(command === 'bind' || command === 'upgrade') &&
+		args.length === 1 &&
+		args[0] === '--check';
+	const workspace =
+		command === 'init' && args.length === 1 && args[0] === '--workspace';
 	const cargo =
 		command === 'init' && args.length === 1 && args[0] === '--cargo';
 	if (command === '--help') {
@@ -34,11 +39,15 @@ function main() {
 	if (
 		!input ||
 		!command ||
-		!['init', 'bind', 'build', 'check'].includes(command) ||
-		(!cargo &&
+		!['init', 'upgrade', 'bind', 'build', 'check'].includes(command) ||
+		(!workspace &&
+			!cargo &&
 			!check &&
 			args.length &&
-			(command === 'init' || args.length !== 2 || args[0] !== '--target'))
+			(command === 'init' ||
+				command === 'upgrade' ||
+				args.length !== 2 ||
+				args[0] !== '--target'))
 	)
 		throw Error(usage);
 	const path = resolve(input.replace(/\.ts$/, ''));
@@ -48,11 +57,13 @@ function main() {
 		throw Error(
 			'Use a task name beginning with a letter and containing only letters, digits, _ or -'
 		);
+	if (command === 'upgrade') return configure(path, false, check);
 	if (command === 'init') {
 		for (const suffix of ['.ts', '.rs', '.rust', '.native'])
 			if (lstatSync(path + suffix, { throwIfNoEntry: false }))
 				throw Error('Refusing to overwrite ' + path + suffix);
 		mkdirSync(dir, { recursive: true });
+		if (workspace) return configure(path, true, false);
 		writeFileSync(
 			path + '.ts',
 			bindingSource(path + '.ts', 'sum|f64|values:&i32').text,

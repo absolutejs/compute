@@ -283,7 +283,7 @@ macro_rules! compute_types {
         $(enum $choice:ident { $($variant:ident $(($payload:ty))?),+ $(,)? })*
     ) => {
         $(
-            struct $record { $($field:$field_ty),* }
+            pub struct $record { $($field:$field_ty),* }
             impl<'a> absolute_wire::Value<'a> for $record {
                 fn read(r: &mut absolute_wire::Reader<'a>)->absolute_wire::Result<Self>{
                     Ok(Self{$($field:absolute_wire::Value::read(r)?),*})
@@ -296,7 +296,7 @@ macro_rules! compute_types {
         )*
 
         $(
-            enum $choice { $($variant $(($payload))?),+ }
+            pub enum $choice { $($variant $(($payload))?),+ }
             const _: () = {
                 #[repr(u32)]
                 enum Tag { $($variant),+ }
@@ -360,7 +360,7 @@ macro_rules! compute_task {
     };
     (use $catalog:ident; fn $($task:tt)*) => {compute_task!(@declare encode $catalog fn $($task)*);};
     (@declare $mode:ident $catalog:ident fn $name:ident($($arg:ident:$ty:ty),* $(,)?) -> $ret:ty $body:block) => {
-        fn $name($($arg:$ty),*) -> $ret $body
+        pub fn $name($($arg:$ty),*) -> $ret $body
         const _:()={
             const SIGNATURE:&str=concat!("@absolutejs/compute:v2|",stringify!($name),"|",stringify!($ret),
                 $("|",stringify!($arg),":",stringify!($ty),)*
@@ -380,11 +380,11 @@ macro_rules! compute_task {
         };
     };
     (@direct fn $name:ident($values:ident: &[$element:ident] $(, $arg:ident: $ty:ident)* $(,)?) -> $ret:ident $body:block) => {
-        fn $name($values: &[::core::primitive::$element], $($arg: ::core::primitive::$ty),*) -> ::core::primitive::$ret $body
+        pub fn $name($values: &[::core::primitive::$element], $($arg: ::core::primitive::$ty),*) -> ::core::primitive::$ret $body
         compute_task!(@export $name [$values: $element] ($($arg: $ty),*) -> $ret);
     };
     (@direct fn $name:ident($($arg:ident: $ty:ident),* $(,)?) -> $ret:ident $body:block) => {
-        fn $name($($arg: ::core::primitive::$ty),*) -> ::core::primitive::$ret $body
+        pub fn $name($($arg: ::core::primitive::$ty),*) -> ::core::primitive::$ret $body
         compute_task!(@export $name [] ($($arg: $ty),*) -> $ret);
     };
     (@export $name:ident [$($values:ident: $element:ident)?] ($($arg:ident: $ty:ident),*) -> $ret:ident) => {

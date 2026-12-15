@@ -5,13 +5,17 @@ import { tmpdir } from 'node:os';
 import { filename, hostTarget, verifyNativeLibrary } from './native.js';
 
 /** Compile a .rs file or locked Cargo.toml into a cdylib without changing the source directory. */
-export function compileRust(input: string, target = hostTarget()) {
+export function compileRust(
+	input: string,
+	target = hostTarget(),
+	cache?: string
+) {
 	const source = resolve(input);
 	const file = filename(target);
 	const staging = mkdtempSync(join(tmpdir(), 'absolute-rust-'));
 	try {
 		const out = join(staging, file);
-		const { cmd, finish } = rustBuild(source, target, out);
+		const { cmd, finish } = rustBuild(source, target, out, cache);
 		const build = Bun.spawnSync(cmd, {
 			stdout: 'inherit',
 			stderr: 'inherit'

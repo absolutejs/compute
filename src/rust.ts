@@ -11,7 +11,7 @@ export function rustTaskSource(task: string) {
 	const project = base + '.rust';
 	const hasFile = lstatSync(single, { throwIfNoEntry: false });
 	const folder = lstatSync(project, { throwIfNoEntry: false });
-	if (!folder) return hasFile ? single : undefined;
+	if (!folder) return hasFile || workspaceManifest(single) ? single : undefined;
 	if (hasFile) throw Error('Choose either ' + single + ' or ' + project);
 	if (!folder.isDirectory())
 		throw Error('Expected a regular Cargo project directory: ' + project);
@@ -22,17 +22,42 @@ export function cargoManifest(source: string) {
 	return basename(source) === 'Cargo.toml';
 }
 
+export function workspaceManifest(source: string) {
+	if (!source.endsWith('.rs')) return;
+	const path = join(dirname(source), 'Cargo.toml');
+	if (!lstatSync(path, { throwIfNoEntry: false })?.isFile()) return;
+	const text = readFileSync(path, 'utf8');
+	if (!text.includes('[package.metadata.absolute-compute]')) return;
+	const config = Bun.TOML.parse(text) as {
+		example?: { name: string; path: string }[];
+	};
+	const name = basename(source, '.rs');
+	if (
+		config.example?.some(
+			(entry) => entry.path === basename(source) && entry.name === name
+		)
+	)
+		return path;
+}
+export function cargoRoot(source: string) {
+	return cargoManifest(source)
+		? dirname(source)
+		: workspaceManifest(source)
+			? dirname(source)
+			: undefined;
+}
 // Include nested modules, build scripts and local crates. Do not walk build
 // output or follow links out of the project on the polling path.
 export function rustInputs(source: string) {
 	// A shared .types.rs file can be included by several sibling task crates.
 	// A directory stamp also detects deletion and creation after a failed build.
+	const workspace = workspaceManifest(source);
 	const cargo = cargoManifest(source);
 	const siblings = cargo ? dirname(dirname(source)) : dirname(source);
 	const shared = readdirSync(siblings, { withFileTypes: true })
 		.filter((entry) => entry.isFile() && entry.name.endsWith('.types.rs'))
 		.map((entry) => join(siblings, entry.name));
-	if (!cargo) return [source, ...shared.sort()];
+	if (!cargo && !workspace) return [source, ...shared.sort()];
 	const files: string[] = [];
 	function collect(dir: string) {
 		if (!lstatSync(dir).isDirectory())
@@ -50,14 +75,15 @@ export function rustInputs(source: string) {
 		}
 	}
 	collect(dirname(source));
-	return files.concat(shared).sort();
+	return (workspace ? files : files.concat(shared)).sort();
 }
 
 function cargoBuild(
 	source: string,
 	target: string,
 	out: string,
-	cache: string
+	cache: string,
+	example?: string
 ) {
 	const dir = dirname(source);
 	if (
@@ -75,7 +101,9 @@ function cargoBuild(
 		package?: { name?: string };
 	};
 	const name =
-		manifest.lib?.name ?? manifest.package?.name?.replaceAll('-', '_');
+		example?.replaceAll('-', '_') ??
+		manifest.lib?.name ??
+		manifest.package?.name?.replaceAll('-', '_');
 	if (!name || !/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(name))
 		throw Error('Expected a Cargo library package in ' + source);
 	if (!Bun.which('cargo')) throw Error('Install Cargo to build ' + source);
@@ -83,6 +111,7 @@ function cargoBuild(
 		cache,
 		target,
 		'release',
+		...(example ? ['examples'] : []),
 		(target.includes('windows') ? '' : 'lib') + name + extname(out)
 	);
 	return {
@@ -95,9 +124,9 @@ function cargoBuild(
 			'--jobs',
 			'1',
 			'--release',
-			'--lib',
-			'--crate-type',
-			'cdylib',
+			...(example
+				? ['--example', example]
+				: ['--lib', '--crate-type', 'cdylib']),
 			'--target',
 			target,
 			'--target-dir',
@@ -128,6 +157,9 @@ export function rustBuild(
 		!lstatSync(source, { throwIfNoEntry: false })?.isFile()
 	)
 		throw Error('Expected a regular Rust task source: ' + source);
+	const workspace = workspaceManifest(source);
+	if (workspace)
+		return cargoBuild(workspace, target, out, cache, basename(source, '.rs'));
 	if (!Bun.which('rustc'))
 		throw Error('Install rustc to build ' + source + ' for ' + target);
 	return {

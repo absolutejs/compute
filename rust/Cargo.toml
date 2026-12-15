@@ -1,0 +1,11 @@
+[package]
+name = "absolute-compute"
+version = "0.11.0"
+edition = "2021"
+publish = false
+
+[lib]
+proc-macro = true
+path = "lib.rs"
+
+[workspace]

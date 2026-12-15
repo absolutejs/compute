@@ -5,8 +5,8 @@ import { checkBinding } from './bindings.js';
 export { rustTaskSource } from './rust.js';
 
 /** Build without source writes. Reject stale generated bindings before packaging. */
-export function buildRustTask(input: string, target?: string) {
-	const result = compileRust(input, target);
+export function buildRustTask(input: string, target?: string, cache?: string) {
+	const result = compileRust(input, target, cache);
 	const source = resolve(input);
 	const base = basename(source) === 'Cargo.toml' ? dirname(source) : source;
 	if (base.endsWith('.rs') || base.endsWith('.rust'))

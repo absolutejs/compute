@@ -110,8 +110,7 @@ const allowed: boolean = await pool.run(nativeSum, {
 ### Strings, buffers and structured results
 
 Use a fresh Compute 0.8 scaffold and AbsoluteJS beta.510 or later. Older
-scaffolds still work for scalar tasks. To upgrade, run `init` under a new
-name and move your task into the new macro. For example, replace the final
+scaffolds still work for scalar tasks. See [Upgrade generated tasks](#upgrade-generated-tasks). For example, replace the final
 block in the generated Rust file and run `absolute-compute bind` for that task.
 
 ```rust
@@ -310,6 +309,54 @@ permissions and environment. Run only trusted code. Account for each child's
 memory and IPC copies. A pool budget estimates capacity and does not enforce
 a hard memory limit. Process pools reject transfer lists. Thread pools remain
 the default for ordinary tasks.
+
+### Share Rust dependencies across tasks
+
+With Compute 0.11 and AbsoluteJS 0.20.0-beta.512 or later, install Rust with
+Cargo and keep related tasks in a dedicated directory.
+
+```sh
+bun run absolute-compute init src/backend/tasks/images --workspace
+bun run absolute-compute init src/backend/tasks/analytics --workspace
+cargo add --manifest-path src/backend/tasks/Cargo.toml itertools
+```
+
+Each task has its own Rust entry point and generated TypeScript binding.
+Both use one Cargo.toml, Cargo.lock and shared.rs. Commit those files.
+For example, edit images.rs and run `bun run absolute-compute bind src/backend/tasks/images`.
+
+```rust
+use absolute_compute::task;
+
+#[task]
+pub fn sum(values: &[i32]) -> f64 {
+    compute_shared::total(values) as f64
+}
+```
+
+For a named contract put `absolute_compute::bridge!();` before
+`include!("catalog.types.rs");` and use `#[task(Catalog)]` on the public function.
+The macro crate ships with Compute via a relative path into node_modules.
+Install project dependencies before running Cargo. The dev server watches
+shared Rust edits. Tasks reuse compiled dependencies during one build or dev
+session and ship as separate libraries.
+
+### Upgrade generated tasks
+
+```sh
+bun run absolute-compute upgrade src/backend/tasks/total --check
+bun run absolute-compute upgrade src/backend/tasks/total
+```
+
+The read-only check exits nonzero when migration is needed or the task is
+unsupported. Upgrade recognizes stock bridges from Compute 0.7 through 0.10,
+preserves the task block and replaces the generated bridge with a macro call.
+Single-file tasks join a workspace in their directory. Existing `--cargo`
+projects keep their own manifest. Rerun upgrade after a Compute update to
+refresh the locked bridge version. Resolution runs offline so cache external
+dependencies first. Edited bridges and manual bindings require manual migration.
+Review and commit the changes. Plain rustc and standalone Cargo scaffolds
+remain available without a shared workspace.
 
 ### Use crates and multiple Rust files
 

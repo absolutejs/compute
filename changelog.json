@@ -6,6 +6,19 @@
 			"changes": [
 				{
 					"kind": "added",
+					"summary": "Share Rust helpers and Cargo dependencies across native tasks with init --workspace, #[task] and guarded scaffold upgrades.",
+					"symbols": [
+						"buildRustTask"
+					]
+				}
+			],
+			"date": "2026-12-15",
+			"version": "0.11.0"
+		},
+		{
+			"changes": [
+				{
+					"kind": "added",
 					"summary": "Share generated Rust structs and enums across tasks, type tuples and Result values, and opt into Linux shared memory for large byte transfers.",
 					"symbols": [
 						"PoolOptions",

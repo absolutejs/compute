@@ -5,12 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { EventEmitter } from 'node:events';
 import { filename, hostTarget, verifyNativeLibrary } from './native.js';
-import {
-	rustBuild,
-	rustInputs,
-	rustTaskSource,
-	cargoManifest
-} from './rust.js';
+import { rustBuild, rustInputs, rustTaskSource, cargoRoot } from './rust.js';
 
 type Refresh = () => void;
 const tasks = new Map<string, ReturnType<typeof watchTask>>();
@@ -112,9 +107,28 @@ function generation() {
 	};
 }
 
+// Workspace members share one Cargo target directory until the last
+// watcher has finished its final build. Each loaded DLL remains private.
+const caches = new Map<
+	string,
+	{ generation: ReturnType<typeof generation>; refs: number }
+>();
+function acquireCache(root: string) {
+	const entry = caches.get(root) ?? { generation: generation(), refs: 0 };
+	caches.set(root, entry);
+	entry.refs++;
+	return {
+		dir: entry.generation.dir,
+		release() {
+			if (--entry.refs) return;
+			caches.delete(root);
+			entry.generation.release();
+		}
+	};
+}
 function watchTask(url: string, task: string, source: string) {
-	const cargo = cargoManifest(source);
-	let cache: ReturnType<typeof generation> | undefined;
+	const cargo = cargoRoot(source);
+	let cache: ReturnType<typeof acquireCache> | undefined;
 	const inputStamp = () => {
 		try {
 			return JSON.stringify(
@@ -182,7 +196,7 @@ function watchTask(url: string, task: string, source: string) {
 			const target = hostTarget();
 			candidate = generation();
 			const path = join(candidate.dir, filename(target));
-			if (cargo) cache ??= generation();
+			if (cargo) cache ??= acquireCache(cargo);
 			const plan = rustBuild(source, target, path, cache?.dir);
 			await run(plan.cmd);
 			plan.finish?.();

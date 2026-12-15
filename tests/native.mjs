@@ -305,6 +305,11 @@ await assert.rejects(pool.run(review,{ok:true,value:[2,'x']}),/Invalid/);
 `
 	);
 	run(app, 'rich.ts');
+	copyFileSync(
+		join(import.meta.dir, 'nativeWorkspace.mjs'),
+		join(app, 'workspace.mjs')
+	);
+	run(app, 'workspace.mjs');
 	run(app, 'run', 'absolute-compute', 'init', 'cargoSum', '--cargo');
 	copyFileSync(
 		join(import.meta.dir, 'nativeCargo.mjs'),
