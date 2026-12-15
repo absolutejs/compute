@@ -1,3 +1,5 @@
+import { binaryBudget, checkBytes, MiB } from './binary.js';
+import { byteStream } from './stream.js';
 import { registerDevPool } from './devNative.js';
 import {
 	createScheduler,
@@ -19,6 +21,8 @@ export function defineTask<I, O>(url: string, execute: (input: I) => O) {
 	return { url: url.replace(/\?absolute-hot=\d+$/, ''), execute } as const;
 }
 export interface RunOptions extends ScheduleOptions {
+	/** Opt into bounded Uint8Array to Uint8Array process calls. */
+	binaryMiB?: number;
 	/** Optional static label for telemetry. Never pass request data here. */
 	taskName?: string;
 }
@@ -48,6 +52,10 @@ export function processOnly<I, O>(handler: (input: I) => O) {
 	};
 }
 export interface PoolOptions extends Budget {
+	/** Ceiling for binaryMiB overrides and default for direct Uint8Array inputs. */
+	binaryMiB?: number;
+	/** Maximum total binary input MiB held by active and queued jobs. Defaults to 64. */
+	bufferedMiB?: number;
 	/** Run handlers in reusable Bun child processes. Defaults to worker threads. */
 	isolation?: 'thread' | 'process';
 	/** Hard limits shared by this pool's children. Requires Linux cgroup v2. */
@@ -79,6 +87,17 @@ export function createPool(options: PoolOptions = {}) {
 		options.isolation !== 'process'
 	)
 		throw new TypeError('Expected thread or process isolation');
+	const processPool = options.isolation === 'process';
+	const ceiling = options.binaryMiB;
+	if (ceiling !== undefined) binaryBudget(ceiling);
+	if (
+		!processPool &&
+		(ceiling !== undefined || options.bufferedMiB !== undefined)
+	)
+		throw new TypeError('Binary transport requires process isolation');
+	const buffered = integer('bufferedMiB', options.bufferedMiB ?? 64) * MiB;
+	let reserved = 0;
+	const shutdown = new AbortController();
 	const limit = capacity(options);
 	const maxPending = integer('maxPending', options.maxPending ?? 32, 0);
 	const idle = integer('idleMs', options.idleMs ?? 10000);
@@ -96,7 +115,7 @@ export function createPool(options: PoolOptions = {}) {
 			? new URL(entry)
 			: undefined;
 	const scheduler = createScheduler<
-		{ url: string; input: unknown; measure?: boolean },
+		{ url: string; input: unknown; measure?: boolean; binaryMiB?: number },
 		Reply
 	>({
 		entry: devEntry ?? entry,
@@ -115,6 +134,7 @@ export function createPool(options: PoolOptions = {}) {
 		? registerDevPool(devEntry, scheduler.recycle)
 		: undefined;
 	function close() {
+		shutdown.abort(new ComputeError('CLOSED'));
 		dev?.close();
 		if (hooks instanceof Set) hooks.delete(scheduler.recycle);
 		return scheduler.close();
@@ -149,9 +169,28 @@ export function createPool(options: PoolOptions = {}) {
 		let outcome: TaskTiming['outcome'] = 'failed';
 		let busyMs: number | undefined;
 		let executionMs: number | undefined;
+		let held = 0;
 		try {
+			const binaryMiB =
+				opts.binaryMiB ?? (input instanceof Uint8Array ? ceiling : undefined);
+			let payload: unknown = input;
+			if (binaryMiB !== undefined) {
+				if (!processPool)
+					throw new TypeError('Binary transport requires process isolation');
+				opts.signal?.throwIfAborted();
+				const max = binaryBudget(binaryMiB);
+				if (ceiling !== undefined && binaryMiB > ceiling)
+					throw new RangeError('binaryMiB exceeds the pool ceiling');
+				checkBytes(input, max);
+				if (input.byteLength > buffered - reserved)
+					throw new ComputeError('OVERLOADED');
+				held = input.byteLength;
+				reserved += held;
+				// A small subview must never snapshot its entire backing store.
+				if (input.buffer.byteLength !== held) payload = new Uint8Array(input);
+			}
 			const completed = await scheduler.submit(
-				{ url: task.url, input, measure },
+				{ url: task.url, input: payload, measure, binaryMiB },
 				opts,
 				timing
 			);
@@ -171,6 +210,7 @@ export function createPool(options: PoolOptions = {}) {
 			else if (error instanceof ComputeError) outcome = error.code;
 			throw error;
 		} finally {
+			reserved -= held;
 			if (measure) {
 				const event: TaskTiming = {
 					taskName: opts.taskName,
@@ -191,7 +231,27 @@ export function createPool(options: PoolOptions = {}) {
 			}
 		}
 	}
-	return { run, stats: scheduler.stats, metrics, close };
+	function stream(
+		task: ReturnType<
+			typeof defineTask<Uint8Array, Uint8Array | Promise<Uint8Array>>
+		>,
+		source: ReadableStream<Uint8Array>,
+		opts: Omit<RunOptions, 'transfer'> & { chunkBytes?: number } = {}
+	) {
+		if (!processPool)
+			throw new TypeError('Binary transport requires process isolation');
+		const binaryMiB = opts.binaryMiB ?? ceiling ?? 1;
+		if (ceiling !== undefined && binaryMiB > ceiling)
+			throw new RangeError('binaryMiB exceeds the pool ceiling');
+		const config = { ...opts, binaryMiB };
+		return byteStream(
+			source,
+			(bytes, signal) => run(task, bytes, { ...config, signal }),
+			config,
+			shutdown.signal
+		);
+	}
+	return { run, stream, stats: scheduler.stats, metrics, close };
 }
 export type ComputePool = ReturnType<typeof createPool>;
 
@@ -201,10 +261,14 @@ export type ComputePool = ReturnType<typeof createPool>;
 export function bindTask<I, O>(
 	pool: ComputePool,
 	task: ReturnType<typeof defineTask<I, O>>,
-	{ taskName, timeoutMs }: Pick<RunOptions, 'taskName' | 'timeoutMs'> = {}
+	{
+		taskName,
+		timeoutMs,
+		binaryMiB
+	}: Pick<RunOptions, 'taskName' | 'timeoutMs' | 'binaryMiB'> = {}
 ) {
 	const run = (input: I, options: RunOptions = {}) =>
-		pool.run(task, input, { taskName, timeoutMs, ...options });
+		pool.run(task, input, { taskName, timeoutMs, binaryMiB, ...options });
 
 	function handler<C extends { signal: AbortSignal }>(
 		onResult: (result: Awaited<O>, context: C, input: I) => void | Promise<void>

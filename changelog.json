@@ -6,6 +6,23 @@
 			"changes": [
 				{
 					"kind": "added",
+					"summary": "Bound whole-buffer process calls with binaryMiB and bufferedMiB, and transform byte streams on demand with pool.stream.",
+					"symbols": [
+						"RunOptions",
+						"PoolOptions",
+						"createPool",
+						"bindTask",
+						"compute"
+					]
+				}
+			],
+			"date": "2026-12-15",
+			"version": "0.9.0"
+		},
+		{
+			"changes": [
+				{
+					"kind": "added",
 					"summary": "Generate typed Rust tasks for UTF-8 strings, owned numeric buffers, nullable values, lists and named structs with bounded binary transfers."
 				}
 			],

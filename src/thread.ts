@@ -1,6 +1,11 @@
+import { binaryChannel, binaryKey } from './binary.js';
 import { parentPort } from 'node:worker_threads';
 
+const channel = binaryChannel((message) => {
+	process.send!(message as object);
+}, 'value');
 type Request = {
+	binaryMiB?: number;
 	id: number;
 	url: string;
 	input: unknown;
@@ -23,9 +28,16 @@ function send(reply: object) {
 		}
 	}
 	if (parentPort) parentPort.postMessage(reply);
-	else process.send!(reply);
+	else channel.send(reply);
 }
-async function execute({ id, url, input, measure, binding }: Request) {
+async function execute({
+	id,
+	url,
+	input,
+	measure,
+	binding,
+	binaryMiB
+}: Request) {
 	let executionMs: number | undefined;
 	try {
 		if (binding)
@@ -42,8 +54,10 @@ async function execute({ id, url, input, measure, binding }: Request) {
 		const started = measure ? performance.now() : 0;
 		let value;
 		try {
+			if (binaryMiB) Reflect.set(globalThis, binaryKey, binaryMiB);
 			value = await task.execute(input);
 		} finally {
+			if (binaryMiB) Reflect.deleteProperty(globalThis, binaryKey);
 			if (measure) executionMs = performance.now() - started;
 		}
 		send({ id, ok: true, value, executionMs });
@@ -71,6 +85,13 @@ else if (process.send) {
 	delete process.env.ABSOLUTE_COMPUTE_SAMPLE;
 	Reflect.set(globalThis, Symbol.for('absolutejs.compute.child'), process.pid);
 	process.once('disconnect', () => process.exit(0));
-	process.on('message', execute);
+	process.on('message', (raw) => {
+		const receive = () => {
+			const request = channel.receive(raw);
+			if (request) void execute(request as Request);
+		};
+		if (process.platform === 'win32') setImmediate(receive);
+		else receive();
+	});
 	send({ type: 'ready' });
 } else throw new Error('Missing Compute IPC channel');

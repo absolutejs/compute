@@ -4,7 +4,8 @@
 #[allow(dead_code)]
 mod absolute_wire {
     use std::cell::RefCell;
-    pub const LIMIT: usize = 16 * 1024 * 1024;
+    const DEFAULT: usize = 16 * 1024 * 1024;
+    const LIMIT: usize = 64 * 1024 * 1024 + 4;
     pub type Result<T> = std::result::Result<T, ()>;
     pub struct Reader<'a> {
         data: &'a [u8],
@@ -25,12 +26,28 @@ mod absolute_wire {
         }
     }
     pub struct Writer {
+        raw: bool,
+        limit: usize,
         data: Vec<u8>,
         items: usize,
     }
     impl Writer {
+        // Move an owned byte result into the reply slot. The length prefix
+        // can be written at take time without allocating another full Vec.
+        pub fn bytes(&mut self, data: Vec<u8>) -> Result<()> {
+            if data.len() > self.limit - 4 {
+                return Err(());
+            }
+            self.raw = true;
+            self.data = data;
+            Ok(())
+        }
+        fn len(&self) -> usize {
+            self.data.len() + if self.raw { 4 } else { 0 }
+        }
+
         fn put(&mut self, bytes: &[u8]) -> Result<()> {
-            if bytes.len() > LIMIT - self.data.len() {
+            if bytes.len() > self.limit - self.data.len() {
                 return Err(());
             }
             self.data.extend_from_slice(bytes);
@@ -147,7 +164,7 @@ mod absolute_wire {
             Ok(())
         }
     }
-    thread_local! {static OUTPUT:RefCell<Option<Vec<u8>>>=const{RefCell::new(None)};}
+    thread_local! {static OUTPUT:RefCell<Option<Writer>>=const{RefCell::new(None)};}
     pub unsafe fn call(
         data: *const u8,
         n: u32,
@@ -155,10 +172,23 @@ mod absolute_wire {
         run: impl for<'a> FnOnce(&mut Reader<'a>, &mut Writer) -> Result<()>,
     ) -> u32 {
         OUTPUT.set(None);
-        if data.is_null() || n as usize > LIMIT || data.align_offset(8) != 0 {
+        if data.is_null() || n as usize > LIMIT + signature.len() + 4 || data.align_offset(8) != 0 {
             return u32::MAX;
         }
         let input = unsafe { std::slice::from_raw_parts(data, n as usize) };
+        // Extended byte calls carry the payload budget before the signature.
+        // Ordinary v2 calls retain their original encoded frame limit.
+        let (input, limit) = match input {
+            [0, mib @ 1..=64, 0, 0, rest @ ..] => {
+                let limit = *mib as usize * 1024 * 1024 + 4;
+                if rest.len() > signature.len() + limit {
+                    return u32::MAX;
+                }
+                (rest, limit)
+            }
+            _ if input.len() <= DEFAULT => (input, DEFAULT),
+            _ => return u32::MAX,
+        };
         let Some(body) = input.strip_prefix(signature) else {
             return u32::MAX;
         };
@@ -167,14 +197,16 @@ mod absolute_wire {
             items: 65536,
         };
         let mut w = Writer {
+            raw: false,
+            limit,
             data: Vec::new(),
             items: 65536,
         };
         if run(&mut r, &mut w).is_err() || !r.data.is_empty() {
             return u32::MAX;
         }
-        let len = w.data.len();
-        OUTPUT.set(Some(w.data));
+        let len = w.len();
+        OUTPUT.set(Some(w));
         len as u32
     }
     #[unsafe(no_mangle)]
@@ -186,7 +218,13 @@ mod absolute_wire {
             return 0;
         }
         unsafe {
-            std::ptr::copy_nonoverlapping(bytes.as_ptr(), dest, bytes.len());
+            let target = std::slice::from_raw_parts_mut(dest, n as usize);
+            if bytes.raw {
+                target[..4].copy_from_slice(&(bytes.data.len() as u32).to_le_bytes());
+                target[4..].copy_from_slice(&bytes.data);
+            } else {
+                target.copy_from_slice(&bytes.data);
+            }
         }
         1
     }
@@ -203,7 +241,13 @@ macro_rules! compute_task {
     (@choose [] [$($task:tt)*]) => {compute_task!(@direct $($task)*);};
     (fn $($task:tt)*) => {compute_task!(@wire fn $($task)*);};
     (struct $($task:tt)*) => {compute_task!(@wire struct $($task)*);};
-    (@wire $(struct $record:ident { $($field:ident : $field_ty:ty),+ $(,)? })*
+    (@wire fn $name:ident($($args:tt)*) -> Vec<u8> $body:block) => {
+        compute_task!(@value bytes fn $name($($args)*) -> Vec<u8> $body);
+    };
+    (@wire $($task:tt)*) => {compute_task!(@value encode $($task)*);};
+    (@reply bytes $w:ident $result:ident) => {$w.bytes($result)};
+    (@reply encode $w:ident $result:ident) => {absolute_wire::Value::write(&$result,$w)};
+    (@value $mode:ident $(struct $record:ident { $($field:ident : $field_ty:ty),+ $(,)? })*
         fn $name:ident($($arg:ident:$ty:ty),* $(,)?) -> $ret:ty $body:block) => {
         $(
             struct $record { $($field:$field_ty),* }
@@ -231,7 +275,7 @@ macro_rules! compute_task {
                     $(let $arg:$ty=absolute_wire::Value::read(r)?;)*
                     if !r.finished(){return Err(());}
                     let result=self::$name($($arg),*);
-                    absolute_wire::Value::write(&result,w)
+                    compute_task!(@reply $mode w result)
                 })}
             }
         };

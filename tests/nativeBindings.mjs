@@ -103,6 +103,21 @@ try {
 		'fn reverse(mut_data: Vec<u8>) -> Vec<u8> { mut_data.into_iter().rev().collect() }'
 	);
 	await until(() => read().includes('Output = Uint8Array'));
+	const large = new Uint8Array(17 * 1024 ** 2);
+	large[0] = 24;
+	large[large.length - 1] = 42;
+	await assert.rejects(
+		pool.run(threshold, large.subarray(0, 1024 ** 2 + 1), { binaryMiB: 1 }),
+		/binaryMiB/
+	);
+	const reversed = await pool.run(threshold, large, { binaryMiB: 17 });
+	assert.equal(reversed.length, large.length);
+	assert.equal(reversed[0], 42);
+	assert.equal(reversed.at(-1), 24);
+	await assert.rejects(
+		pool.run(threshold, large, { binaryMiB: 16 }),
+		/binaryMiB/
+	);
 	const first = await call(new Uint8Array([8, 1, 2, 3]).subarray(1));
 	assert.deepEqual(await call(new Uint8Array()), new Uint8Array());
 	assert.deepEqual(first, new Uint8Array([3, 2, 1]));

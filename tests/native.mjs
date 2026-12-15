@@ -65,6 +65,15 @@ async function serve(cwd, cmd, dev = false) {
 		const pid = await (await get('health')).text();
 		assert.equal(await (await get('sum')).text(), '42');
 		assert.equal(await (await get('threshold')).text(), 'true');
+		assert.deepEqual(await (await get('bytes')).json(), [
+			17 * 1024 ** 2,
+			255,
+			255
+		]);
+		assert.deepEqual(
+			new Uint8Array(await (await get('stream')).arrayBuffer()),
+			new Uint8Array([255, 0, 213])
+		);
 		if (dev) {
 			const path = join(
 				cwd,
@@ -154,7 +163,7 @@ try {
 				...(deployed
 					? {
 							'@absolutejs/absolute':
-								process.env.COMPUTE_TEST_ABSOLUTE ?? '0.20.0-beta.508',
+								process.env.COMPUTE_TEST_ABSOLUTE ?? '0.20.0-beta.510',
 							elysia: '2.0.0-rc.1',
 							'@elysia/eden': '2.0.0-rc.1',
 							typescript: '5.9.3',
@@ -245,6 +254,17 @@ assert.deepEqual(await pool.run(packet,second),second);
 	// Deployment must build from the locked source alone.
 	rmSync(join(app, 'cargoSum.native'), { recursive: true, force: true });
 	if (deployed) {
+		run(app, 'run', 'absolute-compute', 'init', 'invert');
+		const invert = join(app, 'invert.rs');
+		const original = readFileSync(invert, 'utf8');
+		writeFileSync(
+			invert,
+			original.slice(0, original.lastIndexOf('compute_task! {')) +
+				`compute_task! {
+fn invert(data: &[u8]) -> Vec<u8> { data.iter().map(|x| !x).collect() }
+}`
+		);
+		run(app, 'run', 'absolute-compute', 'bind', 'invert');
 		writeFileSync(
 			join(app, 'absolute.config.ts'),
 			"export default {buildDirectory:'build'}"
@@ -255,6 +275,7 @@ assert.deepEqual(await pool.run(packet,second),second);
 import {networking,prepare} from '@absolutejs/absolute';
 import {Elysia} from 'elysia';
 import {createPool,bindTask} from '@absolutejs/compute';
+import invert from './invert';
 import total from './${deployCargo ? 'cargoSum' : 'total'}';
 import threshold from './threshold';
 const {absolutejs}=await prepare();
@@ -263,6 +284,11 @@ const sum=bindTask(pool,total);
 export const server=new Elysia().use(absolutejs)
  .get('/health',()=>String(process.pid))
  .get('/sum',()=>sum.run(new Int32Array([40,2])))
+ .get('/bytes',async()=>{
+ const data=await pool.run(invert,new Uint8Array(17*1024**2),{binaryMiB:17});
+ return [data.length,data[0],data.at(-1)];
+ })
+ .get('/stream',()=>new Response(pool.stream(invert,new ReadableStream<Uint8Array>({start(c){c.enqueue(new Uint8Array([0,255,42]));c.close();}}),{chunkBytes:2})))
  .get('/threshold',()=>pool.run(threshold,{values:new Uint16Array([42]),min:42,enabled:true}))
  .get('/exit',()=>sum.run(new Int32Array([-998])).catch(error=>error.code))
  .get('/crash',()=>sum.run(new Int32Array([-999])).catch(error=>error.code))

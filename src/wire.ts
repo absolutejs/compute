@@ -1,6 +1,7 @@
+import { binaryBudget, binaryKey } from './binary.js';
 import { arrays, identifier, scalar } from './primitives.js';
 
-const limit = 16 * 1024 * 1024;
+const defaultLimit = 16 * 1024 * 1024;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 type Numeric = keyof typeof arrays;
@@ -128,17 +129,20 @@ class Frame {
 	offset = 0;
 	items = 65536;
 	bytes: Uint8Array;
-	constructor(readonly reply?: Uint8Array) {
+	constructor(
+		readonly reply?: Uint8Array,
+		readonly limit = defaultLimit
+	) {
 		this.bytes = reply ?? new Uint8Array(256);
 	}
 	reserve(size: number, width = 1) {
 		const start = Math.ceil(this.offset / width) * width;
 		this.offset = start + size;
-		if (this.offset > limit) invalid();
+		if (this.offset > this.limit) invalid();
 		if (this.offset > this.bytes.length) {
 			if (this.reply) invalid();
 			const grown = new Uint8Array(
-				Math.min(limit, Math.max(this.offset, this.bytes.length * 2))
+				Math.min(this.limit, Math.max(this.offset, this.bytes.length * 2))
 			);
 			grown.set(this.bytes);
 			this.bytes = grown;
@@ -149,7 +153,7 @@ class Frame {
 		const data = this.reserve(4);
 		const view = new DataView(data.buffer, data.byteOffset, 4);
 		if (this.reply) return view.getUint32(0, true);
-		if (n > limit) invalid();
+		if (n > this.limit) invalid();
 		view.setUint32(0, n, true);
 		return n;
 	}
@@ -172,7 +176,7 @@ class Frame {
 					: null;
 			case 'string': {
 				if (this.reply) return decoder.decode(this.reserve(this.count()));
-				if (typeof v !== 'string' || v.length > limit || !v.isWellFormed())
+				if (typeof v !== 'string' || v.length > this.limit || !v.isWellFormed())
 					invalid();
 				encoder.encodeInto(v, this.reserve(this.count(Buffer.byteLength(v))));
 				return;
@@ -241,7 +245,20 @@ export function makeWire<Output>(signature: string) {
 	const { input, output } = parseWire(signature);
 	const prefix = encoder.encode(signature);
 	return (symbols: Symbols, value: unknown): Output => {
-		const request = new Frame();
+		const mode = Reflect.get(globalThis, binaryKey);
+		const bounded =
+			mode !== undefined &&
+			input.kind === 'buffer' &&
+			input.name === 'u8' &&
+			output.kind === 'buffer' &&
+			output.name === 'u8';
+		const budget = bounded ? binaryBudget(mode) : undefined;
+		const limit = budget === undefined ? defaultLimit : budget + 4;
+		const request = new Frame(
+			undefined,
+			budget === undefined ? defaultLimit : limit + prefix.length + 4
+		);
+		if (bounded) request.reserve(4).set([0, mode, 0, 0]);
 		request.reserve(prefix.length).set(prefix);
 		request.value(input, value);
 		const n = symbols.abs_v2_run(request.bytes, request.offset);
@@ -255,7 +272,13 @@ export function makeWire<Output>(signature: string) {
 		}
 		// take drops the allocation before any potentially throwing decoding.
 		if (symbols.abs_v2_take(bytes, n) !== 1) invalid();
-		const reply = new Frame(bytes);
+		// A dedicated byte reply already owns its frame. Large responses
+		// leave the worker in fragments so the prefix never escapes over IPC.
+		if (bounded && n > 1024 ** 2 + 4) {
+			if (new DataView(bytes.buffer).getUint32(0, true) !== n - 4) invalid();
+			return bytes.subarray(4) as Output;
+		}
+		const reply = new Frame(bytes, limit);
 		const result = reply.value(output);
 		if (reply.offset !== n) invalid();
 		return result as Output;

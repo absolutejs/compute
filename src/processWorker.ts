@@ -1,3 +1,4 @@
+import { binaryChannel } from './binary.js';
 import { devBinding } from './devNative.js';
 import type { createWorkerGroup } from './processLimits.js';
 import { liveUsage, procUnits, type Usage } from './processMetrics.js';
@@ -8,6 +9,10 @@ import { fileURLToPath } from 'node:url';
 // The slot stays occupied until the OS reports exit, including after a kill.
 export class ProcessWorker extends EventEmitter {
 	stopped = false;
+	private readonly channel = binaryChannel(
+		(message) => this.child.send(message),
+		'input'
+	);
 	private readonly binding: ReturnType<typeof devBinding>;
 	private readonly child: Bun.Subprocess;
 	private sample?: Usage & { at: number };
@@ -43,29 +48,40 @@ export class ProcessWorker extends EventEmitter {
 			stdout: 'inherit',
 			stderr: 'inherit',
 			serialization: 'advanced',
-			ipc: (message) => {
-				if (!message || typeof message !== 'object') return;
-				if (portable && 'usage' in message) {
-					const usage = message.usage as Usage | undefined;
-					if (
-						usage &&
-						Number.isFinite(usage.cpuSeconds) &&
-						usage.cpuSeconds >= 0 &&
-						Number.isSafeInteger(usage.rssBytes) &&
-						usage.rssBytes > 0
-					)
-						this.sample = {
-							rssBytes: usage.rssBytes,
-							cpuSeconds: usage.cpuSeconds,
-							at: performance.now()
-						};
-				}
-				// Do not send the next job reentrantly from a Windows IPC callback.
-				if (process.platform === 'win32')
-					setImmediate(() => this.emit('message', message));
-				else this.emit('message', message);
+			ipc: (raw) => {
+				const receive = () => {
+					if (this.stopped) return;
+					let message;
+					try {
+						message = this.channel.receive(raw);
+					} catch (error) {
+						this.emit('messageerror', error);
+						return;
+					}
+					if (!message || typeof message !== 'object') return;
+					if (portable && 'usage' in message) {
+						const usage = message.usage as Usage | undefined;
+						if (
+							usage &&
+							Number.isFinite(usage.cpuSeconds) &&
+							usage.cpuSeconds >= 0 &&
+							Number.isSafeInteger(usage.rssBytes) &&
+							usage.rssBytes > 0
+						)
+							this.sample = {
+								rssBytes: usage.rssBytes,
+								cpuSeconds: usage.cpuSeconds,
+								at: performance.now()
+							};
+					}
+					this.emit('message', message);
+				};
+				// On Windows even fragment acknowledgements must leave the IPC callback.
+				if (process.platform === 'win32') setImmediate(receive);
+				else receive();
 			},
 			onExit: () => {
+				this.channel.clear();
 				this.stopped = true;
 				this.emit('exit');
 			}
@@ -90,9 +106,10 @@ export class ProcessWorker extends EventEmitter {
 		) {
 			void this.binding(message.url, this)
 				.then((binding) => {
-					if (!this.stopped) this.child.send({ ...message, binding });
+					if (!this.stopped) this.channel.send({ ...message, binding });
 				})
 				.catch((error) => {
+					this.channel.clear();
 					if (!this.stopped)
 						this.emit('message', {
 							id: message.id,
@@ -104,7 +121,12 @@ export class ProcessWorker extends EventEmitter {
 				});
 			return;
 		}
-		this.child.send(message);
+		try {
+			this.channel.send(message);
+		} catch (error) {
+			this.channel.clear();
+			throw error;
+		}
 	}
 	ref() {
 		this.child.ref();
@@ -113,6 +135,7 @@ export class ProcessWorker extends EventEmitter {
 		this.child.unref();
 	}
 	terminate() {
+		this.channel.clear();
 		this.stopped = true;
 		if (!this.child.killed) this.child.kill('SIGKILL');
 	}

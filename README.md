@@ -145,6 +145,63 @@ const preview: Uint8Array = report.preview;
   Size the process budget for peak memory. Convert binary data and bigints
   explicitly at JSON boundaries.
 
+### Large buffers and streaming
+
+Use Compute 0.9 or newer and a process pool. For Rust, generate a fresh
+0.9 scaffold, replace its final block and run `absolute-compute bind`.
+The byte budget travels inside the native request. Older scaffolds only
+understand the default frame format. TypeScript byte tasks work too.
+
+```rust
+compute_task! {
+    fn invert(data: &[u8]) -> Vec<u8> {
+        data.iter().map(|x| !x).collect()
+    }
+}
+```
+
+```ts
+import { createPool } from '@absolutejs/compute';
+import invert from './invert';
+
+const pool = createPool({
+    isolation: 'process',
+    maxWorkers: 1,
+    binaryMiB: 32,
+    bufferedMiB: 48
+});
+
+const pixels = await pool.run(invert, new Uint8Array(24 * 1024 ** 2));
+const body = pool.stream(invert, Bun.file('pixels.raw').stream());
+const response = new Response(body);
+```
+
+- For algorithms that need the complete input, call `run` once. A
+  `binaryMiB` setting on `run`, `bindTask` or the pool opts into private
+  `Uint8Array` input **and** output, up to 1–64 MiB each. The pool setting
+  applies to direct byte inputs and caps overrides. Use per-task settings
+  for mixed pools. Ordinary structured Rust calls retain the 16 MiB limit.
+- `bufferedMiB` defaults to 64 per pool and limits the sum of admitted
+  binary input sizes across queued and running jobs. Excess work fails
+  with `OVERLOADED`. Each direction sends at most one 1 MiB IPC fragment
+  at a time. The worker still assembles the complete input before calling
+  the task. Budget separately for caller buffers, worker copies, returned
+  results and native allocations. Use process limits for hard containment.
+- Use `stream` for independent transformations that give the same answer
+  across arbitrary chunk boundaries. Each pull runs a separate task, in
+  order, without worker affinity guarantees. Whole-file parsers, image
+  codecs and stateful compression need a complete call or a dedicated
+  streaming codec. Keep the pool open until consumption finishes.
+- Streams have no total byte cap. Each nonempty upstream chunk must fit
+  `binaryMiB` (defaults to the pool setting or 1). `chunkBytes` splits it
+  into calls of at most that size, default 1 MiB. Each output must fit
+  `binaryMiB`. The timeout covers each scheduled call. Pass `signal` for
+  an end-to-end deadline. Consumer cancellation, pool closure and task
+  failures cancel the source and release the reader.
+
+Run `bun run build && bun benchmarks/binary.mjs` for the
+[byte transfer benchmark](benchmarks/binary.md).
+
 Commit the generated TypeScript with the Rust source. Exclude that file
 from automatic formatting. `absolute dev` updates it after a successful
 build and symbol check on a used task. `absolute-compute build` updates
