@@ -1,6 +1,5 @@
 #!/usr/bin/env bun
 import {
-	copyFileSync,
 	existsSync,
 	lstatSync,
 	mkdirSync,
@@ -10,13 +9,8 @@ import {
 	writeFileSync
 } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
-import { tmpdir } from 'node:os';
-import {
-	filename,
-	hostTarget,
-	nativeLibrary,
-	verifyNativeLibrary
-} from './native.js';
+import { buildRustTask } from './build.js';
+import { filename, hostTarget, nativeLibrary } from './native.js';
 
 const usage =
 	'absolute-compute init <task> | build <task> [--target <rust-triple>] | check <task> [--target <rust-triple>]';
@@ -93,50 +87,16 @@ function main() {
 		const stat = lstatSync(folder, { throwIfNoEntry: false });
 		if (stat && !stat.isDirectory())
 			throw Error('Invalid native directory: ' + folder);
-		const staging = mkdtempSync(join(tmpdir(), 'absolute-rust-'));
+		const { bytes } = buildRustTask(path + '.rs', target);
+		mkdirSync(folder, { recursive: true });
+		const destination = join(folder, file);
+		const temporary = mkdtempSync(join(dir, '.absolute-native-'));
 		try {
-			const out = join(staging, file);
-			const build = Bun.spawnSync(
-				[
-					'rustc',
-					'--edition=2021',
-					'--crate-name',
-					'absolute_task',
-					'--crate-type',
-					'cdylib',
-					'-O',
-					'-C',
-					'panic=abort',
-					...(target.endsWith('-musl')
-						? ['-C', 'target-feature=-crt-static']
-						: []),
-					'--target',
-					target,
-					path + '.rs',
-					'-o',
-					out
-				],
-				{ stdout: 'inherit', stderr: 'inherit' }
-			);
-			if (!build.success)
-				throw Error(
-					'Rust build failed for ' +
-						target +
-						'. Check rustc, the installed target and the target linker.'
-				);
-			verifyNativeLibrary(out, target);
-			mkdirSync(folder, { recursive: true });
-			const destination = join(folder, file);
-			const temporary = mkdtempSync(join(dir, '.absolute-native-'));
-			try {
-				const staged = join(temporary, file);
-				copyFileSync(out, staged);
-				renameSync(staged, destination);
-			} finally {
-				rmSync(temporary, { recursive: true, force: true });
-			}
+			const staged = join(temporary, file);
+			writeFileSync(staged, bytes);
+			renameSync(staged, destination);
 		} finally {
-			rmSync(staging, { recursive: true, force: true });
+			rmSync(temporary, { recursive: true, force: true });
 		}
 	}
 	console.log('Verified ' + nativeLibrary(dir, name, target));

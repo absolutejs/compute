@@ -87,9 +87,13 @@ import `verifyNativeLibrary(path)` from `@absolutejs/compute/native`.
 Headers cannot prove ABI compatibility, symbol availability or provenance.
 Test on the deployment host and sign the release.
 
-AbsoluteJS 0.20.0-beta.505 and newer package the sibling directory. Build
-the Rust task before `absolute prepare` or `absolute compile` and restart
-existing pools after a library change. A standalone binary reuses its own
+AbsoluteJS 0.20.0-beta.506 automatically builds imported scaffolded tasks
+during `absolute prepare` and `absolute compile`. Install rustc on the build
+host and keep the matching `.rs` beside the TypeScript task. Version beta.505
+requires the manual build above. Restart existing pools after changes.
+Other build tools can call `buildRustTask(sourcePath, target?)` from
+`@absolutejs/compute/build` to get verified `{ file, bytes }` without writing
+to the source tree. A standalone binary reuses its own
 Bun runtime for children. No separate Rust or Bun installation is required
 on the server. The host still needs any dynamically linked system libraries.
 

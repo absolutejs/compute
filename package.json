@@ -1,6 +1,6 @@
 {
 	"name": "@absolutejs/compute",
-	"version": "0.4.0",
+	"version": "0.5.0",
 	"description": "Bounded, typed Bun worker pools for Elysia and background jobs",
 	"type": "module",
 	"files": [
@@ -13,6 +13,10 @@
 		"absolute-compute": "dist/cli.js"
 	},
 	"exports": {
+		"./build": {
+			"types": "./dist/build.d.ts",
+			"import": "./dist/build.js"
+		},
 		"./native": {
 			"types": "./dist/native.d.ts",
 			"import": "./dist/native.js"

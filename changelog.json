@@ -6,6 +6,16 @@
 			"changes": [
 				{
 					"kind": "added",
+					"summary": "Build verified Rust task libraries outside the source tree for deployment tools through the shared buildRustTask API."
+				}
+			],
+			"date": "2026-12-15",
+			"version": "0.5.0"
+		},
+		{
+			"changes": [
+				{
+					"kind": "added",
 					"summary": "Isolate typed native tasks in reusable Bun child processes and scaffold, build and check Rust libraries with absolute-compute.",
 					"symbols": [
 						"PoolOptions",

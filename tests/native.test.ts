@@ -48,3 +48,9 @@ test('rejects wrong architecture, truncated data and unsupported platforms befor
 		rmSync(dir, { recursive: true, force: true });
 	}
 });
+
+test('build tools reject unsupported targets and missing sources before compiling', async () => {
+	const { buildRustTask } = await import('../src/build');
+	expect(() => buildRustTask('absent.rs', 'unknown')).toThrow('Unsupported Rust target');
+	expect(() => buildRustTask('absent.rs')).toThrow('regular Rust task source');
+});
