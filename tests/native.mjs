@@ -18,13 +18,19 @@ const bun = process.execPath;
 function run(cwd, ...args) {
 	const result = Bun.spawnSync([bun, ...args], {
 		cwd,
-		env: { ...process.env, TELEMETRY_OFF: '1' },
+		env: {
+			...process.env,
+			...(args[0] === 'reload.mjs'
+				? { TMPDIR: root, TMP: root, TEMP: root }
+				: {}),
+			TELEMETRY_OFF: '1'
+		},
 		stdout: 'inherit',
 		stderr: 'inherit'
 	});
 	assert.equal(result.exitCode, 0, args.join(' '));
 }
-async function serve(cwd, cmd) {
+async function serve(cwd, cmd, dev = false) {
 	const probe = Bun.serve({
 		hostname: '127.0.0.1',
 		port: 0,
@@ -36,7 +42,7 @@ async function serve(cwd, cmd) {
 		cwd,
 		env: {
 			...process.env,
-			TMPDIR: cwd,
+			TMPDIR: dev ? root : cwd,
 			PORT: port,
 			HOST: '127.0.0.1',
 			TELEMETRY_OFF: '1'
@@ -51,11 +57,30 @@ async function serve(cwd, cmd) {
 	try {
 		for (let i = 0; i < 100; i++) {
 			if (server.exitCode !== null) throw Error('server stopped');
-			if (await get('health').catch(() => null)) break;
+			if ((await get('health').catch(() => null))?.ok) break;
 			await Bun.sleep(100);
 		}
 		const pid = await (await get('health')).text();
 		assert.equal(await (await get('sum')).text(), '42');
+		if (dev) {
+			const path = join(cwd, 'total.rs');
+			const original = readFileSync(path, 'utf8');
+			try {
+				writeFileSync(path, original.replace('as f64', 'as f64 + 1.0'));
+				let value = '';
+				for (let i = 0; i < 100 && value !== '43'; i++) {
+					await Bun.sleep(100);
+					value = await (await get('sum')).text();
+					assert.ok(['42', '43'].includes(value), value);
+				}
+				assert.equal(value, '43');
+				assert.equal(await (await get('health')).text(), pid);
+				console.log('Rust reloaded without restarting Elysia', pid);
+			} finally {
+				writeFileSync(path, original);
+			}
+			return;
+		}
 		assert.equal(await (await get('exit')).text(), 'EXIT');
 		assert.equal(await (await get('sum')).text(), '42');
 		// Bun may stay alive in its crash reporter until the scheduler kills it.
@@ -96,7 +121,8 @@ try {
 				'@absolutejs/compute': 'file:' + pack,
 				...(deployed
 					? {
-							'@absolutejs/absolute': '0.20.0-beta.505',
+							'@absolutejs/absolute':
+								process.env.COMPUTE_TEST_ABSOLUTE ?? '0.20.0-beta.507',
 							elysia: '2.0.0-rc.1',
 							'@elysia/eden': '2.0.0-rc.1',
 							typescript: '5.9.3',
@@ -117,6 +143,11 @@ try {
 			'if values[0] == -998 { std::process::exit(86); } if values[0] == -999 { std::process::abort(); }\n    values.iter()'
 		)
 	);
+	copyFileSync(
+		join(import.meta.dir, 'nativeReload.mjs'),
+		join(app, 'reload.mjs')
+	);
+	run(app, 'reload.mjs');
 	run(app, 'run', 'absolute-compute', 'build', 'total');
 	run(app, 'run', 'absolute-compute', 'check', 'total');
 	writeFileSync(
@@ -147,7 +178,7 @@ import {Elysia} from 'elysia';
 import {createPool,bindTask} from '@absolutejs/compute';
 import total from './total';
 const {absolutejs}=await prepare();
-const pool=createPool({isolation:'process',maxWorkers:1,timeoutMs:3000});
+const pool=createPool({isolation:'process',maxWorkers:1,timeoutMs:8000});
 const sum=bindTask(pool,total);
 export const server=new Elysia().use(absolutejs)
  .get('/health',()=>String(process.pid))
@@ -185,6 +216,7 @@ const typed:Exact<Result>=true;
 			'run.ts',
 			'eden.ts'
 		);
+		await serve(app, [bun, 'run', 'absolute', 'dev', 'server.ts'], true);
 		run(app, 'run', 'absolute', 'prepare', 'server.ts');
 		await serve(app, [
 			bun,

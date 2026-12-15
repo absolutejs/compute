@@ -33,6 +33,11 @@ function load() {
  });
 }
 
+// Absolute dev checks the binding in a disposable process before switching.
+export const checkNativeBinding = processOnly(() => {
+ load().close();
+});
+
 let library: ReturnType<typeof load> | undefined;
 export default defineTask(import.meta.url, processOnly((values: Int32Array) => {
  if (!(values instanceof Int32Array) || values.length > 1_000_000)
@@ -72,7 +77,7 @@ function main() {
 		writeFileSync(path + '.rs', rust, { flag: 'wx' });
 		console.log('Created ' + path + '.ts and ' + path + '.rs');
 		console.log(
-			'Build with absolute-compute build ' +
+			'Use absolute dev or build with absolute-compute build ' +
 				input +
 				" and use createPool({ isolation: 'process', maxWorkers: 1 })"
 		);

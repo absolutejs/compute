@@ -1,3 +1,4 @@
+import { registerDevPool } from './devNative.js';
 import {
 	createScheduler,
 	ComputeError,
@@ -83,11 +84,22 @@ export function createPool(options: PoolOptions = {}) {
 	const idle = integer('idleMs', options.idleMs ?? 10000);
 	const timeout = integer('timeoutMs', options.timeoutMs ?? 30000);
 
+	// The dev runtime installs this set before importing the app. A global
+	// symbol also works when an app and the CLI resolve different copies.
+	const hooks: unknown = Reflect.get(
+		globalThis,
+		Symbol.for('absolutejs.compute.reload')
+	);
+	// A distinct URL object identifies this pool across worker replacements.
+	const devEntry =
+		hooks instanceof Set && options.isolation === 'process'
+			? new URL(entry)
+			: undefined;
 	const scheduler = createScheduler<
 		{ url: string; input: unknown; measure?: boolean },
 		Reply
 	>({
-		entry,
+		entry: devEntry ?? entry,
 		isolation: options.isolation,
 		processLimits: options.processLimits,
 		monitorProcesses: options.metrics,
@@ -98,14 +110,12 @@ export function createPool(options: PoolOptions = {}) {
 		idleMs: idle,
 		timeoutMs: timeout
 	});
-	// The dev runtime installs this set before importing the app. A global
-	// symbol also works when an app and the CLI resolve different copies.
-	const hooks: unknown = Reflect.get(
-		globalThis,
-		Symbol.for('absolutejs.compute.reload')
-	);
 	if (hooks instanceof Set) hooks.add(scheduler.recycle);
+	const dev = devEntry
+		? registerDevPool(devEntry, scheduler.recycle)
+		: undefined;
 	function close() {
+		dev?.close();
 		if (hooks instanceof Set) hooks.delete(scheduler.recycle);
 		return scheduler.close();
 	}

@@ -99,6 +99,9 @@ export function nativeLibrary(
 	target = hostTarget()
 ) {
 	if (!/^[a-zA-Z][\w-]*$/.test(name)) throw Error('Invalid task name');
+	const dev = Reflect.get(globalThis, Symbol.for('absolutejs.compute.binding'));
+	if (dev?.task === join(directory, name + '.ts') && target === hostTarget())
+		return verifyNativeLibrary(dev.path, target);
 	const folder = join(directory, name + '.native');
 	const path = join(folder, filename(target));
 	if (

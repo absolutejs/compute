@@ -1,6 +1,12 @@
 import { parentPort } from 'node:worker_threads';
 
-type Request = { id: number; url: string; input: unknown; measure?: boolean };
+type Request = {
+	id: number;
+	url: string;
+	input: unknown;
+	measure?: boolean;
+	binding?: { task: string; path: string };
+};
 const sample = !parentPort && process.env.ABSOLUTE_COMPUTE_SAMPLE === '1';
 function send(reply: object) {
 	if (sample) {
@@ -19,9 +25,15 @@ function send(reply: object) {
 	if (parentPort) parentPort.postMessage(reply);
 	else process.send!(reply);
 }
-async function execute({ id, url, input, measure }: Request) {
+async function execute({ id, url, input, measure, binding }: Request) {
 	let executionMs: number | undefined;
 	try {
+		if (binding)
+			Reflect.set(
+				globalThis,
+				Symbol.for('absolutejs.compute.binding'),
+				binding
+			);
 		const task = (await import(url)).default;
 		if (task?.url !== url || typeof task.execute !== 'function')
 			throw new TypeError(
@@ -45,6 +57,12 @@ async function execute({ id, url, input, measure }: Request) {
 			name: e.name,
 			stack: e.stack
 		});
+	} finally {
+		if (binding)
+			Reflect.deleteProperty(
+				globalThis,
+				Symbol.for('absolutejs.compute.binding')
+			);
 	}
 }
 if (parentPort) parentPort.on('message', execute);

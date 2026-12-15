@@ -6,6 +6,20 @@
 			"changes": [
 				{
 					"kind": "added",
+					"summary": "Reload Rust tasks in absolute dev with shared builds, isolated symbol checks and graceful worker replacement.",
+					"symbols": [
+						"createPool",
+						"compute"
+					]
+				}
+			],
+			"date": "2026-12-15",
+			"version": "0.5.3"
+		},
+		{
+			"changes": [
+				{
+					"kind": "added",
 					"summary": "Sample busy macOS and Windows workers and enforce per-pool CPU, memory and kernel task limits in delegated Linux cgroups.",
 					"symbols": [
 						"createPool",

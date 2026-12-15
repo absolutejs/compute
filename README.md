@@ -28,6 +28,7 @@ scaffold a typed sum over an Int32Array and build it for the current machine.
 ```sh
 bun add @absolutejs/compute
 bun run absolute-compute init src/backend/nativeSum
+# Outside absolute dev, also run
 bun run absolute-compute build src/backend/nativeSum
 bun run absolute-compute check src/backend/nativeSum
 ```
@@ -51,6 +52,34 @@ export const sum = bindTask(pool, nativeSum);
 const answer: number = await sum.run(new Int32Array([40, 2]));
 // Keep the pool for later requests. On shutdown, await pool.close().
 ```
+
+With AbsoluteJS 0.20.0-beta.507 and Compute 0.5.3 or later, leave backend
+HMR enabled and run `absolute dev`. The first call builds the matching
+`.rs` file in a temporary directory. Allow time for compilation in the
+call timeout. Edit the sum to add one, save, and call again after the
+reload message. The answer changes from 42 to 43 without restarting Elysia.
+
+Compute watches the sibling Rust file and its TypeScript binding for each
+used task. Pools in the same Compute instance share one build, and only
+one compiler runs at a time. Active calls finish on the old library.
+Queued calls use the version available when a worker takes them. A failed
+build leaves the last working library in place. Without one, calls reject
+until you correct the source. Close pools to release watchers and files.
+
+New scaffolds also export `checkNativeBinding`. For an older scaffold,
+add this beside its existing `load` function to check exported symbol
+names in a disposable process before switching.
+
+```ts
+export const checkNativeBinding = processOnly(() => {
+    load().close();
+});
+```
+
+This check cannot verify a Rust function signature or its behavior.
+Keep the FFI declaration in sync. Use a single dependency-free Rust file.
+Cargo dependencies and additional Rust modules are outside the watch scope.
+The compiler and binding check are development tools outside worker cgroups.
 
 For existing tasks, move library loading and all native calls **inside**
 the handler, wrap it with `processOnly`, and bind it to a process pool.

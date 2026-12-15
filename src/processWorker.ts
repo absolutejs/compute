@@ -1,3 +1,4 @@
+import { devBinding } from './devNative.js';
 import type { createWorkerGroup } from './processLimits.js';
 import { liveUsage, procUnits, type Usage } from './processMetrics.js';
 import { EventEmitter } from 'node:events';
@@ -6,6 +7,8 @@ import { fileURLToPath } from 'node:url';
 // Match the scheduler's Worker events without creating another scheduler.
 // The slot stays occupied until the OS reports exit, including after a kill.
 export class ProcessWorker extends EventEmitter {
+	stopped = false;
+	private readonly binding: ReturnType<typeof devBinding>;
 	private readonly child: Bun.Subprocess;
 	private sample?: Usage & { at: number };
 	usage() {
@@ -26,6 +29,7 @@ export class ProcessWorker extends EventEmitter {
 	) {
 		const portable = monitor && !procUnits();
 		super();
+		this.binding = devBinding(entry);
 		this.child = Bun.spawn({
 			...(group ? { cgroup: group.fd } : {}),
 			cmd: [process.execPath, '--no-env-file', fileURLToPath(entry)],
@@ -62,6 +66,7 @@ export class ProcessWorker extends EventEmitter {
 				else this.emit('message', message);
 			},
 			onExit: () => {
+				this.stopped = true;
 				this.emit('exit');
 			}
 		});
@@ -75,6 +80,30 @@ export class ProcessWorker extends EventEmitter {
 		}
 	}
 	postMessage(message: unknown) {
+		if (
+			message &&
+			typeof message === 'object' &&
+			this.binding &&
+			'url' in message &&
+			typeof message.url === 'string' &&
+			'id' in message
+		) {
+			void this.binding(message.url, this)
+				.then((binding) => {
+					if (!this.stopped) this.child.send({ ...message, binding });
+				})
+				.catch((error) => {
+					if (!this.stopped)
+						this.emit('message', {
+							id: message.id,
+							ok: false,
+							name: 'Error',
+							message: String(error),
+							stack: error?.stack
+						});
+				});
+			return;
+		}
 		this.child.send(message);
 	}
 	ref() {
@@ -84,6 +113,7 @@ export class ProcessWorker extends EventEmitter {
 		this.child.unref();
 	}
 	terminate() {
+		this.stopped = true;
 		if (!this.child.killed) this.child.kill('SIGKILL');
 	}
 }
