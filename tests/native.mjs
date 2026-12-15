@@ -45,6 +45,7 @@ async function serve(cwd, cmd, dev = false) {
 			TMPDIR: dev ? root : cwd,
 			PORT: port,
 			HOST: '127.0.0.1',
+			ABSOLUTE_HOST: '127.0.0.1',
 			TELEMETRY_OFF: '1'
 		},
 		stdout: 'inherit',
