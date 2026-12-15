@@ -1,6 +1,6 @@
 {
 	"name": "@absolutejs/compute",
-	"version": "0.5.3",
+	"version": "0.6.0",
 	"description": "Bounded, typed Bun worker pools for Elysia and background jobs",
 	"type": "module",
 	"files": [

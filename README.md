@@ -77,8 +77,8 @@ export const checkNativeBinding = processOnly(() => {
 ```
 
 This check cannot verify a Rust function signature or its behavior.
-Keep the FFI declaration in sync. Use a single dependency-free Rust file.
-Cargo dependencies and additional Rust modules are outside the watch scope.
+Keep the FFI declaration in sync. For a standalone `.rs` task, keep the Rust
+code in that file. Use a Cargo task below for dependencies and modules.
 The compiler and binding check are development tools outside worker cgroups.
 
 For existing tasks, move library loading and all native calls **inside**
@@ -101,6 +101,38 @@ memory and IPC copies. A pool budget estimates capacity and does not enforce
 a hard memory limit. Process pools reject transfer lists. Thread pools remain
 the default for ordinary tasks.
 
+### Use crates and multiple Rust files
+
+With Compute 0.6.0, install Rust with Cargo and scaffold a library project
+beside the typed task. Keep using the same process pool and Eden routes.
+
+```sh
+bun run absolute-compute init src/backend/distinctSum --cargo
+cargo add --manifest-path src/backend/distinctSum.rust/Cargo.toml itertools
+```
+
+In `distinctSum.rust/src/lib.rs`, add `use itertools::Itertools;` and change
+`values.iter()` to `values.iter().unique()`. The generated TypeScript binding
+stays the same. Passing `new Int32Array([20, 20, 22])` now returns 42.
+Outside Absolute dev, run `bun run absolute-compute build src/backend/distinctSum`
+and `bun run absolute-compute check src/backend/distinctSum`.
+
+Commit the TypeScript file and the entire `.rust/` project, including
+`Cargo.toml` and `Cargo.lock`. Choose either a sibling `.rs` or a `.rust/`
+project for a given name. Builds run Cargo with `--locked` and one job.
+Use `cargo add` or regenerate the lockfile after changing dependencies.
+Use only trusted crates. Cargo can run build scripts with build-host privileges.
+
+Use AbsoluteJS 0.20.0-beta.508 or later for Cargo in `absolute dev`,
+`absolute prepare` and `absolute compile`. The dev process reuses a private
+Cargo target directory until the last pool closes. It watches regular
+`.rs`, `.toml` and `Cargo.lock` files under the task project, including
+nested path dependencies. It skips links, `target`, `.git` and `node_modules`.
+Restart dev after editing external dependencies or other build inputs.
+Allow for dependency downloads and compilation on the first call.
+Production builds start with a fresh target directory and package only
+the verified shared library alongside the task code.
+
 ### Target and deployment checks
 
 Pass `--target aarch64-apple-darwin` to both `build` and `check` to select
@@ -120,7 +152,8 @@ AbsoluteJS 0.20.0-beta.506 automatically builds imported scaffolded tasks
 during `absolute prepare` and `absolute compile`. Install rustc on the build
 host and keep the matching `.rs` beside the TypeScript task. Version beta.505
 requires the manual build above. Restart existing pools after changes.
-Other build tools can call `buildRustTask(sourcePath, target?)` from
+Other build tools can use `rustTaskSource(taskPath)` to find the sibling
+`.rs` file or Cargo manifest and call `buildRustTask(sourcePath, target?)` from
 `@absolutejs/compute/build` to get verified `{ file, bytes }` without writing
 to the source tree. A standalone binary reuses its own
 Bun runtime for children. No separate Rust or Bun installation is required

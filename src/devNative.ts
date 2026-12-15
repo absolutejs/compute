@@ -4,7 +4,12 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { EventEmitter } from 'node:events';
 import { filename, hostTarget, verifyNativeLibrary } from './native.js';
-import { rustCommand } from './rust.js';
+import {
+	rustBuild,
+	rustInputs,
+	rustTaskSource,
+	cargoManifest
+} from './rust.js';
 
 type Refresh = () => void;
 const tasks = new Map<string, ReturnType<typeof watchTask>>();
@@ -49,8 +54,8 @@ export function devBinding(entry: URL) {
 function discover(url: string) {
 	if (!url.startsWith('file:') || !url.endsWith('.ts')) return;
 	const task = fileURLToPath(url);
-	const source = task.slice(0, -3) + '.rs';
-	if (!lstatSync(source, { throwIfNoEntry: false })?.isFile()) return;
+	const source = rustTaskSource(task);
+	if (!source) return;
 	const scan = new Bun.Transpiler({ loader: 'ts' }).scan(
 		readFileSync(task, 'utf8')
 	);
@@ -107,7 +112,17 @@ function generation() {
 }
 
 function watchTask(url: string, task: string, source: string) {
-	const stampPair = () => fileStamp(source) + '|' + fileStamp(task);
+	const cargo = cargoManifest(source);
+	let cache: ReturnType<typeof generation> | undefined;
+	const inputStamp = () => {
+		try {
+			return JSON.stringify(
+				[...rustInputs(source), task].map((path) => [path, fileStamp(path)])
+			);
+		} catch {
+			return 'missing';
+		}
+	};
 	const listeners = new Set<Refresh>();
 	let current:
 		| { library: ReturnType<typeof generation>; path: string; hash: string }
@@ -118,11 +133,14 @@ function watchTask(url: string, task: string, source: string) {
 	let stopped = false;
 	function digest() {
 		try {
-			if (lstatSync(source).isFile() && lstatSync(task).isFile())
-				return (
-					Bun.SHA256.hash(readFileSync(source), 'hex') +
-					Bun.SHA256.hash(readFileSync(task), 'hex')
-				);
+			if (lstatSync(source).isFile() && lstatSync(task).isFile()) {
+				const hash = new Bun.CryptoHasher('sha256');
+				for (const path of [...rustInputs(source), task]) {
+					hash.update(JSON.stringify(path));
+					hash.update(Bun.SHA256.hash(readFileSync(path), 'hex'));
+				}
+				return hash.digest('hex');
+			}
 		} catch {}
 		return 'missing';
 	}
@@ -131,24 +149,26 @@ function watchTask(url: string, task: string, source: string) {
 			stdin: 'ignore',
 			stdout: 'inherit',
 			stderr: 'inherit',
-			timeout: 60000
+			timeout: cmd[0] === 'cargo' ? 300000 : 60000
 		});
 		const code = await child.exited;
 		child = undefined;
 		if (code !== 0)
 			throw Error(
-				cmd[0] === 'rustc' ? 'Rust build failed' : 'Native binding check failed'
+				cmd[0] === 'rustc' || cmd[0] === 'cargo'
+					? 'Rust build failed'
+					: 'Native binding check failed'
 			);
 	}
 	let attempted = '';
 	async function build() {
 		if (stopped) return;
-		const before = stampPair();
+		const before = inputStamp();
 		const hash = (attempted = digest());
 		function obsolete() {
 			if (stopped) return true;
 			// Even a save followed by an undo can race rustc opening the file.
-			if (before !== stampPair()) {
+			if (before !== inputStamp()) {
 				attempted = '';
 				return true;
 			}
@@ -161,7 +181,10 @@ function watchTask(url: string, task: string, source: string) {
 			const target = hostTarget();
 			candidate = generation();
 			const path = join(candidate.dir, filename(target));
-			await run(rustCommand(source, target, path));
+			if (cargo) cache ??= generation();
+			const plan = rustBuild(source, target, path, cache?.dir);
+			await run(plan.cmd);
+			plan.finish?.();
 			if (obsolete()) return;
 			verifyNativeLibrary(path, target);
 			// Import only in a throwaway process. Never load FFI in the dev server.
@@ -194,10 +217,9 @@ function watchTask(url: string, task: string, source: string) {
 			);
 		} catch (error) {
 			if (obsolete()) return;
+			const reason = error instanceof Error ? error.message : String(error);
 			failure = new Error(
-				(error instanceof Error ? error.message : String(error)) +
-					' for ' +
-					source
+				reason.includes(source) ? reason : reason + ' for ' + source
 			);
 			console.error(
 				'[compute]',
@@ -220,16 +242,19 @@ function watchTask(url: string, task: string, source: string) {
 	schedule();
 	let stamp = '';
 	let changed = false;
-	const timer = setInterval(() => {
-		const next = stampPair();
-		if (next !== stamp) {
-			stamp = next;
-			changed = true;
-		} else if (changed) {
-			changed = false;
-			if (!pending && attempted !== digest()) schedule();
-		}
-	}, 120);
+	const timer = setInterval(
+		() => {
+			const next = inputStamp();
+			if (next !== stamp) {
+				stamp = next;
+				changed = true;
+			} else if (changed) {
+				changed = false;
+				if (!pending && attempted !== digest()) schedule();
+			}
+		},
+		cargo ? 350 : 120
+	);
 	timer.unref();
 	return {
 		listeners,
@@ -244,6 +269,11 @@ function watchTask(url: string, task: string, source: string) {
 			stopped = true;
 			clearInterval(timer);
 			child?.kill();
+			if (cache) {
+				const held = cache;
+				if (pending) void pending.then(() => held.release());
+				else held.release();
+			}
 			current?.library.release();
 		}
 	};

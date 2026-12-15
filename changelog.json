@@ -6,6 +6,20 @@
 			"changes": [
 				{
 					"kind": "added",
+					"summary": "Scaffold, build and hot reload locked Cargo projects with multi-file Rust tasks and crate dependencies.",
+					"symbols": [
+						"rustTaskSource",
+						"buildRustTask"
+					]
+				}
+			],
+			"date": "2026-12-15",
+			"version": "0.6.0"
+		},
+		{
+			"changes": [
+				{
+					"kind": "added",
 					"summary": "Reload Rust tasks in absolute dev with shared builds, isolated symbol checks and graceful worker replacement.",
 					"symbols": [
 						"createPool",

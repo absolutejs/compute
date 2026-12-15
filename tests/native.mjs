@@ -15,12 +15,13 @@ const root = mkdtempSync(join(tmpdir(), 'compute-acceptance-'));
 const app = join(root, 'app');
 const release = join(root, 'release');
 const bun = process.execPath;
+const deployCargo = process.argv.includes('--cargo');
 function run(cwd, ...args) {
 	const result = Bun.spawnSync([bun, ...args], {
 		cwd,
 		env: {
 			...process.env,
-			...(args[0] === 'reload.mjs'
+			...(args[0]?.endsWith('.mjs')
 				? { TMPDIR: root, TMP: root, TEMP: root }
 				: {}),
 			TELEMETRY_OFF: '1'
@@ -64,7 +65,10 @@ async function serve(cwd, cmd, dev = false) {
 		const pid = await (await get('health')).text();
 		assert.equal(await (await get('sum')).text(), '42');
 		if (dev) {
-			const path = join(cwd, 'total.rs');
+			const path = join(
+				cwd,
+				deployCargo ? 'cargoSum.rust/offset/src/lib.rs' : 'total.rs'
+			);
 			const original = readFileSync(path, 'utf8');
 			try {
 				writeFileSync(path, original.replace('as f64', 'as f64 + 1.0'));
@@ -101,7 +105,7 @@ async function serve(cwd, cmd, dev = false) {
 try {
 	mkdirSync(app);
 	mkdirSync(release);
-	const spec = process.argv.slice(2).find((arg) => arg !== '--deploy');
+	const spec = process.argv.slice(2).find((arg) => !arg.startsWith('--'));
 	const pack = spec ? resolve(spec) : join(root, 'compute.tgz');
 	if (!spec)
 		run(
@@ -166,6 +170,16 @@ try {
 `
 	);
 	run(app, 'run.ts');
+	run(app, 'run', 'absolute-compute', 'init', 'cargoSum', '--cargo');
+	copyFileSync(
+		join(import.meta.dir, 'nativeCargo.mjs'),
+		join(app, 'cargo.mjs')
+	);
+	run(app, 'cargo.mjs');
+	run(app, 'run', 'absolute-compute', 'build', 'cargoSum');
+	run(app, 'run', 'absolute-compute', 'check', 'cargoSum');
+	// Deployment must build from the locked source alone.
+	rmSync(join(app, 'cargoSum.native'), { recursive: true, force: true });
 	if (deployed) {
 		writeFileSync(
 			join(app, 'absolute.config.ts'),
@@ -177,7 +191,7 @@ try {
 import {networking,prepare} from '@absolutejs/absolute';
 import {Elysia} from 'elysia';
 import {createPool,bindTask} from '@absolutejs/compute';
-import total from './total';
+import total from './${deployCargo ? 'cargoSum' : 'total'}';
 const {absolutejs}=await prepare();
 const pool=createPool({isolation:'process',maxWorkers:1,timeoutMs:8000});
 const sum=bindTask(pool,total);
