@@ -9,7 +9,14 @@
 		"changelog.json",
 		"dist"
 	],
+	"bin": {
+		"absolute-compute": "dist/cli.js"
+	},
 	"exports": {
+		"./native": {
+			"types": "./dist/native.d.ts",
+			"import": "./dist/native.js"
+		},
 		".": {
 			"types": "./dist/index.d.ts",
 			"import": "./dist/index.js"
@@ -32,6 +39,7 @@
 		"build": "tsc -p tsconfig.build.json",
 		"test": "bun test --max-concurrency 1",
 		"bench": "bun benchmarks/mixed.ts",
+		"test:native": "bun run build && bun tests/native.mjs",
 		"test:deployment": "bash tests/deployment/run.sh",
 		"check": "bun run typecheck && bun run test && bun run build && bun tests/smoke.mjs",
 		"check:package": "absolute-changelog check",

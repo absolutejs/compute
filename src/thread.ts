@@ -1,7 +1,11 @@
 import { parentPort } from 'node:worker_threads';
 
-const port = parentPort!;
-port.on('message', async ({ id, url, input, measure }) => {
+type Request = { id: number; url: string; input: unknown; measure?: boolean };
+function send(reply: object) {
+	if (parentPort) parentPort.postMessage(reply);
+	else process.send!(reply);
+}
+async function execute({ id, url, input, measure }: Request) {
 	let executionMs: number | undefined;
 	try {
 		const task = (await import(url)).default;
@@ -16,10 +20,10 @@ port.on('message', async ({ id, url, input, measure }) => {
 		} finally {
 			if (measure) executionMs = performance.now() - started;
 		}
-		port.postMessage({ id, ok: true, value, executionMs });
+		send({ id, ok: true, value, executionMs });
 	} catch (error) {
 		const e = error instanceof Error ? error : new Error(String(error));
-		port.postMessage({
+		send({
 			id,
 			ok: false,
 			executionMs,
@@ -28,4 +32,12 @@ port.on('message', async ({ id, url, input, measure }) => {
 			stack: e.stack
 		});
 	}
-});
+}
+if (parentPort) parentPort.on('message', execute);
+else if (process.send) {
+	delete process.env.BUN_BE_BUN;
+	Reflect.set(globalThis, Symbol.for('absolutejs.compute.child'), process.pid);
+	process.once('disconnect', () => process.exit(0));
+	process.on('message', execute);
+	send({ type: 'ready' });
+} else throw new Error('Missing Compute IPC channel');

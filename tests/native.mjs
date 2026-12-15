@@ -1,0 +1,205 @@
+// Exercise an installed tarball. Run with a core size limit of zero on Linux.
+import assert from 'node:assert/strict';
+import {
+	mkdtempSync,
+	writeFileSync,
+	readFileSync,
+	copyFileSync,
+	mkdirSync,
+	rmSync
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+
+const root = mkdtempSync(join(tmpdir(), 'compute-acceptance-'));
+const app = join(root, 'app');
+const release = join(root, 'release');
+const bun = process.execPath;
+function run(cwd, ...args) {
+	const result = Bun.spawnSync([bun, ...args], {
+		cwd,
+		env: { ...process.env, TELEMETRY_OFF: '1' },
+		stdout: 'inherit',
+		stderr: 'inherit'
+	});
+	assert.equal(result.exitCode, 0, args.join(' '));
+}
+async function serve(cwd, cmd) {
+	const probe = Bun.serve({
+		hostname: '127.0.0.1',
+		port: 0,
+		fetch: () => new Response()
+	});
+	const port = String(probe.port);
+	probe.stop(true);
+	const server = Bun.spawn(cmd, {
+		cwd,
+		env: {
+			...process.env,
+			TMPDIR: cwd,
+			PORT: port,
+			HOST: '127.0.0.1',
+			TELEMETRY_OFF: '1'
+		},
+		stdout: 'inherit',
+		stderr: 'inherit'
+	});
+	const get = (route) =>
+		fetch('http://127.0.0.1:' + port + '/' + route, {
+			signal: AbortSignal.timeout(22000)
+		});
+	try {
+		for (let i = 0; i < 100; i++) {
+			if (server.exitCode !== null) throw Error('server stopped');
+			if (await get('health').catch(() => null)) break;
+			await Bun.sleep(100);
+		}
+		const pid = await (await get('health')).text();
+		assert.equal(await (await get('sum')).text(), '42');
+		assert.equal(await (await get('exit')).text(), 'EXIT');
+		assert.equal(await (await get('sum')).text(), '42');
+		// Bun may stay alive in its crash reporter until the scheduler kills it.
+		const outcome = await (await get('crash')).text();
+		assert.ok(['EXIT', 'TIMEOUT'].includes(outcome), outcome);
+		console.log('Native abort outcome', outcome);
+		assert.equal(await (await get('health')).text(), pid);
+		assert.equal(await (await get('sum')).text(), '42');
+		console.log(
+			'Native abort contained. Server PID ' + pid + ' handled another call.'
+		);
+	} finally {
+		server.kill();
+		await server.exited;
+	}
+}
+try {
+	mkdirSync(app);
+	mkdirSync(release);
+	const spec = process.argv.slice(2).find((arg) => arg !== '--deploy');
+	const pack = spec ? resolve(spec) : join(root, 'compute.tgz');
+	if (!spec)
+		run(
+			process.cwd(),
+			'pm',
+			'pack',
+			'--ignore-scripts',
+			'--quiet',
+			'--filename',
+			pack
+		);
+	const deployed = process.argv.includes('--deploy');
+	writeFileSync(
+		join(app, 'package.json'),
+		JSON.stringify({
+			type: 'module',
+			dependencies: {
+				'@absolutejs/compute': 'file:' + pack,
+				...(deployed
+					? {
+							'@absolutejs/absolute': '0.20.0-beta.505',
+							elysia: '2.0.0-rc.1',
+							'@elysia/eden': '2.0.0-rc.1',
+							typescript: '5.9.3',
+							'@types/bun': '1.4.2'
+						}
+					: {})
+			}
+		})
+	);
+	run(app, 'install', '--ignore-scripts', '--omit', 'optional');
+	run(app, 'run', 'absolute-compute', 'init', 'total');
+	// Only the throwaway fixture contains a fault. Never ship a crash trigger.
+	const source = join(app, 'total.rs');
+	writeFileSync(
+		source,
+		readFileSync(source, 'utf8').replace(
+			'values.iter()',
+			'if values[0] == -998 { std::process::exit(86); } if values[0] == -999 { std::process::abort(); }\n    values.iter()'
+		)
+	);
+	run(app, 'run', 'absolute-compute', 'build', 'total');
+	run(app, 'run', 'absolute-compute', 'check', 'total');
+	writeFileSync(
+		join(app, 'run.ts'),
+		`
+import {createPool} from '@absolutejs/compute';
+import total from './total';
+import assert from 'node:assert/strict';
+const pool=createPool({isolation:'process',maxWorkers:1});
+try {
+ const output:number=await pool.run(total,new Int32Array([40,2]));
+ assert.equal(output,42);
+ assert.equal(await pool.run(total,new Int32Array()),0);
+} finally {await pool.close();}
+`
+	);
+	run(app, 'run.ts');
+	if (deployed) {
+		writeFileSync(
+			join(app, 'absolute.config.ts'),
+			"export default {buildDirectory:'build'}"
+		);
+		writeFileSync(
+			join(app, 'server.ts'),
+			`
+import {networking,prepare} from '@absolutejs/absolute';
+import {Elysia} from 'elysia';
+import {createPool,bindTask} from '@absolutejs/compute';
+import total from './total';
+const {absolutejs}=await prepare();
+const pool=createPool({isolation:'process',maxWorkers:1,timeoutMs:3000});
+const sum=bindTask(pool,total);
+export const server=new Elysia().use(absolutejs)
+ .get('/health',()=>String(process.pid))
+ .get('/sum',()=>sum.run(new Int32Array([40,2])))
+ .get('/exit',()=>sum.run(new Int32Array([-998])).catch(error=>error.code))
+ .get('/crash',()=>sum.run(new Int32Array([-999])).catch(error=>error.code))
+ .onStop(()=>pool.close())
+ .use(networking);
+`
+		);
+		writeFileSync(
+			join(app, 'eden.ts'),
+			`
+import {treaty} from '@elysia/eden';
+import type {server} from './server';
+const api=treaty<typeof server>('localhost');
+type Result=Awaited<ReturnType<typeof api.sum.get>>['data'];
+type Exact<T>=0 extends (1 & T)?false:[T] extends [number|null]?[number|null] extends [T]?true:false:false;
+const typed:Exact<Result>=true;
+`
+		);
+		run(
+			app,
+			'run',
+			'tsc',
+			'--noEmit',
+			'--skipLibCheck',
+			'--strict',
+			'--target',
+			'esnext',
+			'--module',
+			'esnext',
+			'--moduleResolution',
+			'bundler',
+			'run.ts',
+			'eden.ts'
+		);
+		run(app, 'run', 'absolute', 'prepare', 'server.ts');
+		await serve(app, [
+			bun,
+			'run',
+			'absolute',
+			'start',
+			'server.ts',
+			'--prebuilt'
+		]);
+		run(app, 'run', 'absolute', 'compile', 'server.ts');
+		const binary = join(release, 'compiled-server');
+		copyFileSync(join(app, 'compiled-server'), binary);
+		rmSync(app, { recursive: true, force: true });
+		await serve(release, [binary]);
+	}
+} finally {
+	rmSync(root, { recursive: true, force: true });
+}

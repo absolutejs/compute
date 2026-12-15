@@ -31,7 +31,22 @@ export interface TaskTiming {
 	/** Only available when the worker replied. Includes transport and startup. */
 	readonly busyMs?: number;
 }
+// The worker entry and a bundled task may resolve different package copies.
+export function processOnly<I, O>(handler: (input: I) => O) {
+	return (input: I): O => {
+		if (
+			Reflect.get(globalThis, Symbol.for('absolutejs.compute.child')) !==
+			process.pid
+		)
+			throw new Error(
+				"This task requires createPool({ isolation: 'process' })"
+			);
+		return handler(input);
+	};
+}
 export interface PoolOptions extends Budget {
+	/** Run handlers in reusable Bun child processes. Defaults to worker threads. */
+	isolation?: 'thread' | 'process';
 	/** Enable bounded outcome counters and latency histograms from pool creation. */
 	metrics?: boolean;
 	/** Best effort. Observers receive no inputs, outputs, module paths or errors. */
@@ -53,6 +68,12 @@ const entry = new URL(
 );
 
 export function createPool(options: PoolOptions = {}) {
+	if (
+		options.isolation !== undefined &&
+		options.isolation !== 'thread' &&
+		options.isolation !== 'process'
+	)
+		throw new TypeError('Expected thread or process isolation');
 	const limit = capacity(options);
 	const maxPending = integer('maxPending', options.maxPending ?? 32, 0);
 	const idle = integer('idleMs', options.idleMs ?? 10000);
@@ -63,6 +84,8 @@ export function createPool(options: PoolOptions = {}) {
 		Reply
 	>({
 		entry,
+		isolation: options.isolation,
+		waitForReady: options.isolation === 'process',
 		reserveForeground: options.reserveForeground,
 		limit,
 		maxPending,

@@ -1,3 +1,5 @@
+import type { EventEmitter } from 'node:events';
+import { ProcessWorker } from './processWorker.js';
 import { Worker } from 'node:worker_threads';
 import { integer } from './budget.js';
 
@@ -24,6 +26,7 @@ export interface RunOptions {
 }
 type Settings = {
 	entry: URL;
+	isolation?: 'thread' | 'process';
 	limit: number;
 	reserveForeground?: number | 'auto';
 	idleMs: number;
@@ -50,7 +53,7 @@ type Job<R> = {
 	finish: (result: Completion<R> | { error: unknown }) => void;
 };
 type Slot<R> = {
-	worker: Worker;
+	worker: Worker | ProcessWorker;
 	index: number;
 	ready: boolean;
 	background?: boolean;
@@ -150,11 +153,15 @@ export function createScheduler<Q extends object, R extends { id: number }>(
 	function spawn() {
 		let index = 0;
 		while (slots.has(index)) index++;
-		const worker = new Worker(options.entry);
+		const worker =
+			options.isolation === 'process'
+				? new ProcessWorker(options.entry)
+				: new Worker(options.entry);
+		const events: Pick<EventEmitter, 'on' | 'once'> = worker;
 		const s: Slot<R> = { worker, index, ready: !options.waitForReady };
 		slots.set(index, s);
 		if (!s.ready) s.idle = setTimeout(() => retire(s), startupMs);
-		worker.on('message', (r: R | { type: 'ready' }) => {
+		events.on('message', (r: R | { type: 'ready' }) => {
 			if (!('id' in r)) {
 				if (r.type === 'ready' && !s.ready && !s.retiring) {
 					clearTimeout(s.idle);
@@ -176,9 +183,9 @@ export function createScheduler<Q extends object, R extends { id: number }>(
 			retire(s);
 			release(s, { error });
 		};
-		worker.on('error', fail);
-		worker.on('messageerror', fail);
-		worker.once('exit', () => {
+		events.on('error', fail);
+		events.on('messageerror', fail);
+		events.once('exit', () => {
 			s.retiring = true;
 			clearTimeout(s.idle);
 			slots.delete(index);
@@ -261,6 +268,10 @@ export function createScheduler<Q extends object, R extends { id: number }>(
 		const ms = opts.timeoutMs ?? options.timeoutMs;
 		if (ms !== undefined) integer('timeoutMs', ms);
 		const transfer = opts.transfer ?? [];
+		if (options.isolation === 'process' && transfer.length)
+			throw new TypeError(
+				'Process pools copy buffers and do not support transfer lists'
+			);
 		const payload =
 			(available && !options.waitForReady) ||
 			(options.deferClone && !transfer.length)
