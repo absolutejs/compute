@@ -5,7 +5,7 @@
     "": {
       "name": "@absolutejs/compute",
       "devDependencies": {
-        "@absolutejs/changelog": "^0.9.1",
+        "@absolutejs/changelog": "^0.10.3",
         "@absolutejs/doctor": "0.3.0",
         "@absolutejs/queue": "0.10.4",
         "@absolutejs/queue-postgres": "0.2.1",
@@ -26,7 +26,7 @@
     },
   },
   "packages": {
-    "@absolutejs/changelog": ["@absolutejs/changelog@0.9.1", "", { "dependencies": { "typescript": "^5.8.3" }, "bin": { "absolute-changelog": "dist/cli.js" } }, "sha512-IwTgqv/kf8jIdOQnQJaBvdo0a+fBy8jxdKf5dVXwXcEKxtIO7DH5Nssg1hR0alOBksw4vxn8WlLTa4qpvg7UaA=="],
+    "@absolutejs/changelog": ["@absolutejs/changelog@0.10.3", "", { "dependencies": { "typescript": "^5.8.3" }, "bin": { "absolute-changelog": "dist/cli.js" } }, "sha512-gmDppNrcxGyyymcGBQ4odDmL3vYxGTlRposTprIe4T8fjJ+PHL6YGr0USeB21wdrYPCReC+DC2RfQU/eb2QMmQ=="],
 
     "@absolutejs/doctor": ["@absolutejs/doctor@0.3.0", "", { "dependencies": { "@absolutejs/manifest": "^0.10.0", "semver": "^7", "typebox": "^1.4.8" }, "bin": { "absolute-doctor": "dist/cli.js" } }, "sha512-ylNfSCbKjVT/xh6lkih35kp3H6fvYuEGVZMvxlNH1CM5WLCqBJsWjcIHiTFz8DBEfUQ8xIpwLtxMNPaw1P+qYA=="],
 
