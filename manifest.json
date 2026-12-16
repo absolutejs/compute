@@ -1,0 +1,23 @@
+{
+	"contract": 2,
+	"identity": {
+		"name": "@absolutejs/compute",
+		"category": "infrastructure",
+		"tagline": "Run CPU-intensive tasks in bounded Bun worker pools",
+		"description": "Bounded, typed Bun worker pools for Elysia and background jobs",
+		"docsUrl": "https://github.com/absolutejs/compute"
+	},
+	"discovery": {
+		"intents": ["run CPU-intensive tasks in bounded Bun worker pools"],
+		"keywords": ["infrastructure", "compute"]
+	},
+	"integration": {
+		"mode": "code-first",
+		"description": "Run the absolute-compute command from the project directory."
+	},
+	"settings": {
+		"type": "object",
+		"properties": {}
+	},
+	"wiring": []
+}
