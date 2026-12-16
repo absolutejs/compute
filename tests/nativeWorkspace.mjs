@@ -1,14 +1,12 @@
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
 import { createPool } from '@absolutejs/compute';
 const read = (p) => readFileSync(p, 'utf8');
 function cli(ok, ...args) {
-	const result = Bun.spawnSync([
-		process.execPath,
-		'run',
-		'absolute-compute',
-		...args
-	]);
+	const result = Bun.spawnSync(
+		[process.execPath, 'run', 'absolute-compute', ...args],
+		{ env: { ...process.env } }
+	);
 	assert.equal(result.success, ok, args.join(' ') + ' ' + result.stderr);
 }
 cli(true, 'init', 'tasks/images', '--workspace');
@@ -47,6 +45,116 @@ writeFileSync('other/Cargo.toml', '[workspace]\n');
 cli(false, 'upgrade', 'other/old');
 assert.equal(read('other/Cargo.toml'), '[workspace]\n');
 assert.ok(!existsSync('other/Cargo.lock'));
+// Custom bridges stay local and generated bindings continue to track them.
+cli(true, 'init', 'custom/modified');
+const modified = read('custom/modified.rs')
+	.replace('Edit the task', 'Local bridge')
+	.replace('sum::<i64>() as f64', 'sum::<i64>() as f64 + 1.0');
+writeFileSync('custom/modified.rs', modified);
+cli(false, 'upgrade', 'custom/modified');
+cli(false, 'upgrade', 'custom/modified', '--preserve', '--check');
+assert.ok(!existsSync('custom/Cargo.toml'));
+cli(true, 'upgrade', 'custom/modified', '--preserve');
+assert.equal(read('custom/modified.rs'), modified);
+cli(true, 'bind', 'custom/modified', '--check');
+cli(true, 'init', 'custom/manual');
+const manual =
+	read('custom/manual.ts').split('\n').slice(1).join('\n') +
+	'\n// custom binding\n';
+const manualRust = read('custom/manual.rs');
+writeFileSync('custom/manual.ts', manual);
+cli(false, 'upgrade', 'custom/manual');
+cli(true, 'upgrade', 'custom/manual', '--preserve');
+cli(true, 'upgrade', 'custom/manual', '--preserve', '--check');
+assert.equal(read('custom/manual.ts'), manual);
+assert.equal(read('custom/manual.rs'), manualRust);
+cli(false, 'bind', 'custom/manual');
+cli(true, 'init', 'edited', '--cargo');
+const edited = read('edited.ts') + '\n// local edit\n';
+const originalRust = read('edited.rust/src/lib.rs');
+const before = read('edited.rust/Cargo.toml');
+const locked = read('edited.rust/Cargo.lock');
+writeFileSync('edited.ts', edited);
+cli(false, 'upgrade', 'edited');
+writeFileSync('edited.rust/src/lib.rs', originalRust + 'broken');
+cli(false, 'upgrade', 'edited', '--preserve');
+assert.equal(read('edited.ts'), edited);
+assert.equal(read('edited.rust/Cargo.toml'), before);
+assert.equal(read('edited.rust/Cargo.lock'), locked);
+writeFileSync('edited.rust/src/lib.rs', originalRust);
+cli(true, 'upgrade', 'edited', '--fetch', '--preserve');
+assert.ok(read('edited.ts').startsWith('// Manually maintained'));
+assert.ok(read('edited.ts').endsWith(edited));
+cli(false, 'bind', 'edited');
+cli(true, 'build', 'edited');
+cli(false, 'upgrade', 'edited', '--check', '--fetch');
+cli(false, 'upgrade', 'edited', '--preserve', '--preserve');
+// A local Git dependency exercises cold caches without relying on a registry.
+if (process.platform === 'linux') {
+	cli(true, 'init', 'cold', '--cargo');
+	mkdirSync('fixture/src', { recursive: true });
+	writeFileSync(
+		'fixture/Cargo.toml',
+		'[package]\nname="fixture"\nversion="0.1.0"\nedition="2021"\n'
+	);
+	writeFileSync('fixture/src/lib.rs', 'pub fn value()->i32{42}\n');
+	function run(...cmd) {
+		const result = Bun.spawnSync(cmd, { env: { ...process.env } });
+		assert.equal(result.success, true, String(result.stderr));
+	}
+	run('git', '-C', 'fixture', 'init', '-q');
+	run('git', '-C', 'fixture', 'add', 'Cargo.toml', 'src/lib.rs');
+	run(
+		'git',
+		'-C',
+		'fixture',
+		'-c',
+		'user.name=Fixture',
+		'-c',
+		'user.email=test@example.com',
+		'-c',
+		'commit.gpgsign=false',
+		'commit',
+		'-qm',
+		'fixture'
+	);
+	const file = 'cold.rust/Cargo.toml';
+	const spec =
+		read(file) +
+		'\n[dependencies.fixture]\ngit="' +
+		new URL('./fixture', import.meta.url).href +
+		'"\n';
+	writeFileSync(file, spec);
+	const home = process.env.CARGO_HOME;
+	try {
+		process.env.CARGO_HOME = process.cwd() + '/warm-cache';
+		run('cargo', 'generate-lockfile', '--manifest-path', file);
+		const pins = read('cold.rust/Cargo.lock');
+		process.env.CARGO_HOME = process.cwd() + '/cold-cache';
+		cli(false, 'upgrade', 'cold');
+		assert.equal(read(file), spec);
+		assert.equal(read('cold.rust/Cargo.lock'), pins);
+		const stale = pins.replace(
+			'name = "fixture"\nversion = "0.1.0"',
+			'name = "fixture"\nversion = "0.0.1"'
+		);
+		assert.notEqual(stale, pins);
+		writeFileSync('cold.rust/Cargo.lock', stale);
+		cli(false, 'upgrade', 'cold', '--fetch');
+		assert.equal(read(file), spec);
+		assert.equal(read('cold.rust/Cargo.lock'), stale);
+		writeFileSync('cold.rust/Cargo.lock', pins);
+		process.env.CARGO_HOME = process.cwd() + '/fresh-cache';
+		cli(true, 'upgrade', 'cold', '--fetch');
+		assert.equal(
+			read('cold.rust/Cargo.lock').match(/source = .+/)[0],
+			pins.match(/source = .+/)[0]
+		);
+	} finally {
+		if (home === undefined) delete process.env.CARGO_HOME;
+		else process.env.CARGO_HOME = home;
+	}
+}
 globalThis[Symbol.for('absolutejs.compute.reload')] = new Set();
 const pool = createPool({
 	isolation: 'process',
@@ -56,6 +164,13 @@ const pool = createPool({
 	timeoutMs: 45000
 });
 try {
+	for (const task of [
+		(await import('./custom/manual.ts')).default,
+		(await import('./edited.ts')).default
+	])
+		assert.equal(await pool.run(task, new Int32Array([42])), 42);
+	const changed = (await import('./custom/modified.ts')).default;
+	assert.equal(await pool.run(changed, new Int32Array([42])), 43);
 	const a = (await import('./tasks/images.ts')).default;
 	const b = (await import('./tasks/other-task.ts')).default;
 	const call = (task) => pool.run(task, new Int32Array([40, 2]));

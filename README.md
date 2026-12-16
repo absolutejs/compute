@@ -353,8 +353,25 @@ unsupported. Upgrade recognizes stock bridges from Compute 0.7 through 0.10,
 preserves the task block and replaces the generated bridge with a macro call.
 Single-file tasks join a workspace in their directory. Existing `--cargo`
 projects keep their own manifest. Rerun upgrade after a Compute update to
-refresh the locked bridge version. Resolution runs offline so cache external
-dependencies first. Edited bridges and manual bindings require manual migration.
+refresh the locked bridge version. Resolution runs offline by default.
+With Compute 0.11.1 or later, use these options for custom tasks or a cold Cargo cache.
+
+```sh
+bun run absolute-compute upgrade src/backend/tasks/total --preserve --check
+bun run absolute-compute upgrade src/backend/tasks/total --preserve --fetch
+```
+
+- `--preserve` keeps a customized Rust bridge in place. A hand-written binding
+  and its Rust source stay intact. An edited generated binding gets a leading
+  comment marking it as manually maintained. Its original contents remain.
+  Dev and `bind` leave manual bindings alone. Verify their FFI signatures and
+  test your process pool after migration. Local bridges do not automatically
+  inherit future macro changes.
+- `--fetch` lets Cargo obtain missing dependencies before the offline build.
+  Upgrade rejects changes to unrelated locked package versions, sources or
+  checksums. Use trusted dependencies because build scripts can run locally.
+  `--check` is read-only and cannot be combined with `--fetch`.
+
 Review and commit the changes. Plain rustc and standalone Cargo scaffolds
 remain available without a shared workspace.
 

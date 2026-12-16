@@ -152,14 +152,23 @@ function signatureOf(task: string, bytes: Buffer) {
 	return bindingSource(task, raw.slice(marker.length + 2, -1));
 }
 
+export function bindingKind(raw: string) {
+	const text = raw.replaceAll('\r\n', '\n');
+	if (!text.startsWith(header)) return 'manual';
+	const body = text.slice(text.indexOf('\n') + 1);
+	return text === header + Bun.SHA256.hash(body, 'hex') + '\n' + body
+		? 'generated'
+		: 'edited';
+}
+
 export function generatedTask(task: string) {
 	const stat = lstatSync(task, { throwIfNoEntry: false });
 	if (!stat) return;
 	if (!stat.isFile()) throw Error('Expected regular task file: ' + task);
 	const text = readFileSync(task, 'utf8').replaceAll('\r\n', '\n');
-	if (!text.startsWith(header)) return;
-	const body = text.slice(text.indexOf('\n') + 1);
-	if (text !== header + Bun.SHA256.hash(body, 'hex') + '\n' + body)
+	const kind = bindingKind(text);
+	if (kind === 'manual') return;
+	if (kind === 'edited')
 		throw Error('Refusing to replace edited generated binding: ' + task);
 	return text;
 }

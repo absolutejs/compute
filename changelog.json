@@ -6,6 +6,16 @@
 			"changes": [
 				{
 					"kind": "added",
+					"summary": "Adopt customized native tasks with upgrade --preserve and allow Cargo downloads with --fetch while retaining dependency pins."
+				}
+			],
+			"date": "2026-12-16",
+			"version": "0.11.1"
+		},
+		{
+			"changes": [
+				{
+					"kind": "added",
 					"summary": "Share Rust helpers and Cargo dependencies across native tasks with init --workspace, #[task] and guarded scaffold upgrades.",
 					"symbols": [
 						"buildRustTask"

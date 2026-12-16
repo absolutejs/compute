@@ -8,7 +8,8 @@ import { filename, hostTarget, verifyNativeLibrary } from './native.js';
 export function compileRust(
 	input: string,
 	target = hostTarget(),
-	cache?: string
+	cache?: string,
+	offline = false
 ) {
 	const source = resolve(input);
 	const file = filename(target);
@@ -17,6 +18,9 @@ export function compileRust(
 		const out = join(staging, file);
 		const { cmd, finish } = rustBuild(source, target, out, cache);
 		const build = Bun.spawnSync(cmd, {
+			...(offline
+				? { env: { ...process.env, CARGO_NET_OFFLINE: 'true' } }
+				: {}),
 			stdout: 'inherit',
 			stderr: 'inherit'
 		});

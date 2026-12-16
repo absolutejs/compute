@@ -7,7 +7,7 @@ import {
 	unlinkSync,
 	rmSync
 } from 'node:fs';
-import { generatedTask, planBinding } from './bindings.js';
+import { bindingKind, planBinding } from './bindings.js';
 import { rustTaskSource, compileRust } from './compileRust.js';
 import { cargoManifest, workspaceManifest } from './rust.js';
 
@@ -28,9 +28,7 @@ function migrate(code: string) {
 		!match ||
 		!bridges.has(Bun.SHA256.hash(match[0].replaceAll('\r\n', '\n'), 'hex'))
 	)
-		throw Error(
-			'Unknown or edited Rust bridge. Refusing to overwrite local code.'
-		);
+		return;
 	const newline = match[0].includes('\r\n') ? '\r\n' : '\n';
 	return code.replace(
 		match[0],
@@ -72,14 +70,17 @@ function dependency(dir: string) {
 function lockCurrent(text: string | undefined) {
 	const data = text
 		? (Bun.TOML.parse(text) as {
-				package?: { name: string; version: string }[];
+				package?: { name: string; version: string; source?: string }[];
 			})
 		: undefined;
 	const crate = Bun.TOML.parse(
 		readFileSync(new URL('../rust/Cargo.toml', import.meta.url), 'utf8')
 	) as { package: { version: string } };
 	return data?.package?.some(
-		(p) => p.name === 'absolute-compute' && p.version === crate.package.version
+		(p) =>
+			!p.source &&
+			p.name === 'absolute-compute' &&
+			p.version === crate.package.version
 	);
 }
 const helper = `pub fn total(values: &[i32]) -> i64 {
@@ -117,11 +118,27 @@ panic = "abort"
 absolute-compute = { path = ${dep} }
 `;
 }
-export function configure(base: string, init: boolean, check: boolean) {
+export function configure(
+	base: string,
+	{
+		init = false,
+		check = false,
+		preserve = false,
+		fetch = false
+	}: { init?: boolean; check?: boolean; preserve?: boolean; fetch?: boolean }
+) {
 	const task = base + '.ts';
 	const existing = init ? undefined : rustTaskSource(task);
-	if (!init && (!existing || !generatedTask(task)))
-		throw Error('Expected a generated native task');
+	const binding = read(task);
+	if (init && binding !== undefined) throw Error('Task already exists');
+	if (!init && (!existing || binding === undefined))
+		throw Error('Expected a native task and TypeScript binding');
+	const kind = binding === undefined ? 'generated' : bindingKind(binding);
+	const manual = kind !== 'generated';
+	if (manual && !preserve)
+		throw Error(
+			'Manual or edited binding. Use upgrade --preserve to keep the implementation and manage its FFI declarations yourself.'
+		);
 	const cargo = !!existing && cargoManifest(existing);
 	const source = cargo
 		? join(dirname(existing!), 'src', 'lib.rs')
@@ -147,6 +164,8 @@ export function configure(base: string, init: boolean, check: boolean) {
 	const managed = config?.package?.metadata?.['absolute-compute']?.format === 1;
 	if (!cargo && original !== undefined && !managed)
 		throw Error('Refusing to modify an unrelated Cargo.toml');
+	if (fetch && original && previous === undefined)
+		throw Error('Restore the existing Cargo.lock before fetching dependencies');
 	if (!original && previous !== undefined)
 		throw Error('Refusing to replace an existing Cargo.lock');
 	const dep = dependency(dir);
@@ -161,7 +180,13 @@ export function configure(base: string, init: boolean, check: boolean) {
 		)
 	)
 		throw Error('Conflicting Cargo example name');
-	if (member && lockCurrent(previous)) {
+	const current = member && lockCurrent(previous);
+	const migrated = init || member ? undefined : migrate(code!);
+	if (!init && !member && !migrated && !preserve)
+		throw Error(
+			'Unknown or edited Rust bridge. Use upgrade --preserve to keep the local implementation.'
+		);
+	if (current && kind !== 'edited' && !fetch) {
 		if (init) throw Error('Task already registered');
 		if (check) console.log('Current ' + source);
 		else console.log('Already current ' + source);
@@ -171,7 +196,9 @@ export function configure(base: string, init: boolean, check: boolean) {
 	if (init && code !== undefined) throw Error('Task already exists');
 	const changes = new Map<string, string>();
 	if (!member) {
-		changes.set(source, init ? sample : migrate(code!));
+		if (init) changes.set(source, sample);
+		// A manual binding can depend on the precise ABI of the original bridge.
+		else if (migrated && !manual) changes.set(source, migrated);
 		if (cargo) {
 			if (!original || !previous || /absolute[-_]compute\s*=/.test(original))
 				throw Error('Expected a locked standalone Cargo scaffold');
@@ -197,11 +224,25 @@ crate-type = ["cdylib"]
 			);
 		}
 	}
+	// Explicitly transfer ownership. Retain every byte of the old binding and its hash.
+	if (kind === 'edited')
+		changes.set(
+			task,
+			'// Manually maintained Compute binding.' +
+				(binding!.includes('\r\n') ? '\r\n' : '\n') +
+				binding
+		);
 	const undo: Array<() => void> = [];
 	try {
 		for (const [path, next] of changes) {
 			const before =
-				path === source ? code : path === manifest ? original : undefined;
+				path === task
+					? binding
+					: path === source
+						? code
+						: path === manifest
+							? original
+							: undefined;
 			replace(path, before, next);
 			undo.push(() => {
 				if (read(path) === next) {
@@ -215,7 +256,7 @@ crate-type = ["cdylib"]
 			[
 				'cargo',
 				'metadata',
-				'--offline',
+				...(fetch ? [] : ['--offline']),
 				'--format-version',
 				'1',
 				'--manifest-path',
@@ -232,7 +273,11 @@ crate-type = ["cdylib"]
 				}
 			});
 		if (!metadata.success || !lockCurrent(updated))
-			throw Error('Could not resolve the installed bridge offline');
+			throw Error(
+				fetch
+					? 'Could not resolve the installed bridge'
+					: 'Could not resolve the installed bridge offline. Use upgrade --fetch to download missing dependencies.'
+			);
 		if (previous && previous !== updated) {
 			const pins = (text: string) =>
 				(
@@ -245,7 +290,7 @@ crate-type = ["cdylib"]
 						}[];
 					}
 				).package
-					.filter((p) => p.name !== 'absolute-compute')
+					.filter((p) => p.name !== 'absolute-compute' || p.source)
 					.map(({ name, version, source, checksum }) =>
 						JSON.stringify([name, version, source, checksum])
 					)
@@ -253,9 +298,23 @@ crate-type = ["cdylib"]
 			if (JSON.stringify(pins(previous)) !== JSON.stringify(pins(updated!)))
 				throw Error('Refusing to change unrelated Cargo dependencies');
 		}
-		const result = compileRust(existing ?? source);
-		const plan = planBinding(task, result.bytes, init);
-		plan?.write();
+		const result = compileRust(existing ?? source, undefined, undefined, true);
+		if (
+			read(task) !== (changes.get(task) ?? binding) ||
+			read(source) !== (changes.get(source) ?? code) ||
+			read(manifest) !== (changes.get(manifest) ?? original) ||
+			read(lock) !== updated
+		)
+			throw Error('Task or Cargo files changed during upgrade');
+		if (!manual) planBinding(task, result.bytes, init)?.write();
+		if (manual)
+			console.log(
+				'Manual binding retained. Verify the FFI declarations against the native library.'
+			);
+		if (!member && !init && !changes.has(source))
+			console.log(
+				'Kept local Rust implementation. Changes to the packaged bridge will not update this code.'
+			);
 		console.log((init ? 'Created ' : 'Upgraded ') + source);
 	} catch (error) {
 		for (const rollback of undo.reverse()) rollback();

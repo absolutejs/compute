@@ -21,13 +21,16 @@ import { compileRust, rustTaskSource } from './compileRust.js';
 import { filename, hostTarget, nativeLibrary } from './native.js';
 
 const usage =
-	'absolute-compute init <task> [--cargo|--workspace] | upgrade <task> [--check] | bind <task> [--check] | build <task> [--target <rust-triple>] | check <task> [--target <rust-triple>]';
+	'absolute-compute init <task> [--cargo|--workspace] | upgrade <task> [--check] [--preserve] [--fetch] | bind <task> [--check] | build <task> [--target <rust-triple>] | check <task> [--target <rust-triple>]';
 function main() {
 	const [command, input, ...args] = process.argv.slice(2);
+	const upgrade =
+		command === 'upgrade' &&
+		args.every((flag) => ['--check', '--fetch', '--preserve'].includes(flag)) &&
+		new Set(args).size === args.length &&
+		!(args.includes('--check') && args.includes('--fetch'));
 	const check =
-		(command === 'bind' || command === 'upgrade') &&
-		args.length === 1 &&
-		args[0] === '--check';
+		command === 'bind' && args.length === 1 && args[0] === '--check';
 	const workspace =
 		command === 'init' && args.length === 1 && args[0] === '--workspace';
 	const cargo =
@@ -40,7 +43,8 @@ function main() {
 		!input ||
 		!command ||
 		!['init', 'upgrade', 'bind', 'build', 'check'].includes(command) ||
-		(!workspace &&
+		(!upgrade &&
+			!workspace &&
 			!cargo &&
 			!check &&
 			args.length &&
@@ -57,13 +61,18 @@ function main() {
 		throw Error(
 			'Use a task name beginning with a letter and containing only letters, digits, _ or -'
 		);
-	if (command === 'upgrade') return configure(path, false, check);
+	if (upgrade)
+		return configure(path, {
+			check: args.includes('--check'),
+			preserve: args.includes('--preserve'),
+			fetch: args.includes('--fetch')
+		});
 	if (command === 'init') {
 		for (const suffix of ['.ts', '.rs', '.rust', '.native'])
 			if (lstatSync(path + suffix, { throwIfNoEntry: false }))
 				throw Error('Refusing to overwrite ' + path + suffix);
 		mkdirSync(dir, { recursive: true });
-		if (workspace) return configure(path, true, false);
+		if (workspace) return configure(path, { init: true });
 		writeFileSync(
 			path + '.ts',
 			bindingSource(path + '.ts', 'sum|f64|values:&i32').text,
