@@ -6,6 +6,7 @@
       "name": "@absolutejs/compute",
       "devDependencies": {
         "@absolutejs/changelog": "^0.9.1",
+        "@absolutejs/doctor": "0.3.0",
         "@absolutejs/queue": "0.10.4",
         "@absolutejs/queue-postgres": "0.2.1",
         "@elysia/eden": "2.0.0-rc.0",
@@ -26,6 +27,8 @@
   },
   "packages": {
     "@absolutejs/changelog": ["@absolutejs/changelog@0.9.1", "", { "dependencies": { "typescript": "^5.8.3" }, "bin": { "absolute-changelog": "dist/cli.js" } }, "sha512-IwTgqv/kf8jIdOQnQJaBvdo0a+fBy8jxdKf5dVXwXcEKxtIO7DH5Nssg1hR0alOBksw4vxn8WlLTa4qpvg7UaA=="],
+
+    "@absolutejs/doctor": ["@absolutejs/doctor@0.3.0", "", { "dependencies": { "@absolutejs/manifest": "^0.10.0", "semver": "^7", "typebox": "^1.4.8" }, "bin": { "absolute-doctor": "dist/cli.js" } }, "sha512-ylNfSCbKjVT/xh6lkih35kp3H6fvYuEGVZMvxlNH1CM5WLCqBJsWjcIHiTFz8DBEfUQ8xIpwLtxMNPaw1P+qYA=="],
 
     "@absolutejs/handoff": ["@absolutejs/handoff@0.1.2", "", { "dependencies": { "@absolutejs/manifest": "^0.10.0", "typebox": "^1.4.8" } }, "sha512-Gp6/JAqKQbKESDm/3QLDh9t7QPbllz7u/vgmXrIR3WrPFAlAGOyjOwFLtRlR2xpFiqYv9tODi1NcJENsFoWK1Q=="],
 
@@ -60,6 +63,8 @@
     "postgres": ["postgres@3.4.9", "", {}, "sha512-GD3qdB0x1z9xgFI6cdRD6xu2Sp2WCOEoe3mtnyB5Ee0XrrL5Pe+e4CCnJrRMnL1zYtRDZmQQVbvOttLnKDLnaw=="],
 
     "prettier": ["prettier@3.5.3", "", { "bin": { "prettier": "bin/prettier.cjs" } }, "sha512-QQtaxnoDJeAkDvDKWCLiwIXkTgRhwYDEQCghU9Z6q03iyek/rxRh/2lC3HB7P8sWT2xC/y5JDctPLBIGzHKbhw=="],
+
+    "semver": ["semver@7.8.6", "", { "bin": { "semver": "bin/semver.js" } }, "sha512-9lpSSU4Mly3mrtruwLs1eLK6+gzbzqeBFwRNjIjE+9LuDpWdYctrQlQ3ej1Ilgi7gknpsTRnPoLP8DpCHqHIJw=="],
 
     "typebox": ["typebox@1.4.9", "", {}, "sha512-ZGAzjd4RT7qn4w1XmZ/J9tp8xM3rhBUcdJICsFcDhuGIaptSNJ8wbkvWDmi/1Q5Tt7ci41J2Zo4TWibq5F+tsw=="],
 

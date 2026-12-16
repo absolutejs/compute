@@ -160,6 +160,7 @@ try {
 			type: 'module',
 			dependencies: {
 				'@absolutejs/compute': 'file:' + pack,
+				'@absolutejs/doctor': '0.3.0',
 				...(deployed
 					? {
 							'@absolutejs/absolute':
@@ -174,6 +175,11 @@ try {
 		})
 	);
 	run(app, 'install', '--ignore-scripts', '--omit', 'optional');
+	copyFileSync(
+		join(import.meta.dir, 'nativeDiagnostics.mjs'),
+		join(app, 'diagnostics.mjs')
+	);
+	run(app, 'diagnostics.mjs');
 	run(app, 'run', 'absolute-compute', 'init', 'total');
 	// Only the throwaway fixture contains a fault. Never ship a crash trigger.
 	const source = join(app, 'total.rs');

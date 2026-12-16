@@ -6,6 +6,16 @@
 			"changes": [
 				{
 					"kind": "added",
+					"summary": "Inspect native Compute tasks through Doctor with opt-in offline compilation and manual signature checks."
+				}
+			],
+			"date": "2026-12-16",
+			"version": "0.12.0"
+		},
+		{
+			"changes": [
+				{
+					"kind": "added",
 					"summary": "Adopt customized native tasks with upgrade --preserve and allow Cargo downloads with --fetch while retaining dependency pins."
 				}
 			],

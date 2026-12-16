@@ -19,7 +19,13 @@ export function compileRust(
 		const { cmd, finish } = rustBuild(source, target, out, cache);
 		const build = Bun.spawnSync(cmd, {
 			...(offline
-				? { env: { ...process.env, CARGO_NET_OFFLINE: 'true' } }
+				? {
+						env: {
+							...process.env,
+							CARGO_NET_OFFLINE: 'true',
+							RUSTUP_AUTO_INSTALL: '0'
+						}
+					}
 				: {}),
 			stdout: 'inherit',
 			stderr: 'inherit'

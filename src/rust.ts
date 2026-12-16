@@ -78,6 +78,23 @@ export function rustInputs(source: string) {
 	return (workspace ? files : files.concat(shared)).sort();
 }
 
+export function cargoLibrary(source: string, example?: string) {
+	const manifest = Bun.TOML.parse(readFileSync(source, 'utf8')) as {
+		lib?: { name?: string; path?: string };
+		package?: { name?: string };
+	};
+	const name =
+		example?.replaceAll('-', '_') ??
+		manifest.lib?.name ??
+		manifest.package?.name?.replaceAll('-', '_');
+	if (!name || !/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(name))
+		throw Error('Expected a Cargo library package in ' + source);
+	return {
+		name,
+		entry: resolve(dirname(source), manifest.lib?.path ?? 'src/lib.rs')
+	};
+}
+
 function cargoBuild(
 	source: string,
 	target: string,
@@ -96,16 +113,7 @@ function cargoBuild(
 			'Missing regular Cargo.lock. Run cargo generate-lockfile --manifest-path ' +
 				source
 		);
-	const manifest = Bun.TOML.parse(readFileSync(source, 'utf8')) as {
-		lib?: { name?: string };
-		package?: { name?: string };
-	};
-	const name =
-		example?.replaceAll('-', '_') ??
-		manifest.lib?.name ??
-		manifest.package?.name?.replaceAll('-', '_');
-	if (!name || !/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(name))
-		throw Error('Expected a Cargo library package in ' + source);
+	const { name } = cargoLibrary(source, example);
 	if (!Bun.which('cargo')) throw Error('Install Cargo to build ' + source);
 	const artifact = join(
 		cache,

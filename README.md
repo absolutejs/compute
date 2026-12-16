@@ -407,6 +407,37 @@ Allow for dependency downloads and compilation on the first call.
 Production builds start with a fresh target directory and package only
 the verified shared library alongside the task code.
 
+### Diagnose native tasks
+
+With Compute 0.12 installed directly, run `bun run absolute doctor --compute`
+in AbsoluteJS or install `bun add -d @absolutejs/doctor@^0.3.0` and run
+`bun run absolute-doctor --compute` in standalone Bun projects.
+
+Doctor looks for generated bindings, workspace tasks and manual TypeScript
+tasks using the standard `export default defineTask` form with Compute and
+Compute's native imports. TypeScript-only projects need no Rust tools.
+Doctor checks conflicting sources, tool paths, Cargo manifests and locks,
+generated file ownership and the host library header. Focused checks also
+compare signatures for prebuilt-only tasks. Doctor never imports your task
+or loads the native library.
+
+Use `--compute --build` in a trusted project to compare bindings with the
+current Rust source. Only an explicit single-package selection permits a
+build. Even `--all` skips compilation. Doctor uses temporary output, offline
+Cargo with locked dependencies and one job. Install the host toolchain and
+cache dependencies first. Cargo build scripts can still run project code
+with filesystem and network access. Doctor does not regenerate bindings.
+
+For a manual `sum.ts`, supply an optional sibling `sum.abi.json` with the
+signature your code expects, for example
+
+```json
+{"signature":"@absolutejs/compute:v1|sum|f64|values:&i32;"}
+```
+
+A match confirms the library's embedded Compute signature. Hand-written FFI
+calls still need review. Without the declaration Doctor reports a warning.
+
 ### Target and deployment checks
 
 Pass `--target aarch64-apple-darwin` to both `build` and `check` to select
