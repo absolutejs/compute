@@ -76,8 +76,20 @@ try {
 		PATH: join(process.cwd(), 'unavailable'),
 		Path: join(process.cwd(), 'unavailable')
 	};
-	assert.equal(inspect([], noTools).checks.length, 0);
-	assert.equal(inspect(focused, noTools).checks[0].status, 'skip');
+	const quick = inspect([], noTools).checks;
+	assert.ok(
+		quick.some(
+			(c) => c.id === '@absolutejs/compute/manifest' && c.status === 'ok'
+		)
+	);
+	assert.ok(
+		!quick.some((c) => c.id.startsWith('@absolutejs/compute/provider/'))
+	);
+	assert.equal(
+		inspect(focused, noTools).checks.find((c) => c.label === 'Native tasks')
+			?.status,
+		'skip'
+	);
 	command('init', 'probe/sum');
 	finding(inspect(focused, noTools), 'sum', 'fail', /rustc/);
 	const source = read('probe/sum.rs');
