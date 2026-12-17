@@ -1,6 +1,6 @@
 {
 	"name": "@absolutejs/compute",
-	"version": "0.12.1",
+	"version": "0.12.2",
 	"description": "Bounded, typed Bun worker pools for Elysia and background jobs",
 	"type": "module",
 	"files": [
@@ -17,6 +17,10 @@
 		"absolute-compute": "dist/cli.js"
 	},
 	"absolutejs": {
+		"doctorWiring": {
+			"contract": 1,
+			"evidence": "compute-pool"
+		},
 		"doctorContract": 1,
 		"doctorCapabilities": [
 			"build"

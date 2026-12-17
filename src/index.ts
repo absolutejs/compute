@@ -145,6 +145,25 @@ export function createPool(options: PoolOptions = {}) {
 		return scheduler.close();
 	}
 	const observe = options.onTiming;
+	// Keep only the last infrastructure incident and pressure counters even
+	// when per-task timing is disabled. A completion proves subsequent progress.
+	let lastIncident: 'EXIT' | 'STARTUP' | 'TIMEOUT' | null = null;
+	let recovered = false,
+		overloads = 0,
+		denied = 0;
+	const diagnostics = ({ stallMs = timeout }: { stallMs?: number } = {}) =>
+		({
+			package: '@absolutejs/compute',
+			kind: 'compute-pool',
+			contract: 1,
+			observedAt: Date.now(),
+			...scheduler.diagnostics(),
+			stallMs: integer('stallMs', stallMs),
+			lastIncident,
+			recovered,
+			overloads,
+			denied
+		}) as const;
 	const measurements = options.metrics ? createMeasurements() : undefined;
 	const measure = !!(measurements || observe);
 	const metrics = () => {
@@ -216,6 +235,16 @@ export function createPool(options: PoolOptions = {}) {
 			throw error;
 		} finally {
 			reserved -= held;
+			if (
+				outcome === 'EXIT' ||
+				outcome === 'STARTUP' ||
+				outcome === 'TIMEOUT'
+			) {
+				lastIncident = outcome;
+				recovered = false;
+			} else if (outcome === 'completed' && lastIncident) recovered = true;
+			else if (outcome === 'OVERLOADED') overloads++;
+			else if (outcome === 'NO_CAPACITY') denied++;
 			if (measure) {
 				const event: TaskTiming = {
 					taskName: opts.taskName,
@@ -256,7 +285,7 @@ export function createPool(options: PoolOptions = {}) {
 			shutdown.signal
 		);
 	}
-	return { run, stream, stats: scheduler.stats, metrics, close };
+	return { run, stream, stats: scheduler.stats, metrics, diagnostics, close };
 }
 export type ComputePool = ReturnType<typeof createPool>;
 

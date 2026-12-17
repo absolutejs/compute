@@ -132,3 +132,43 @@ test('gauges are available without collecting timings', async () => {
 		await pool.close();
 	}
 });
+
+test('redacted diagnostics without timings distinguish worker loss and later progress', async () => {
+	const pool = createPool({ maxWorkers: 1, maxPending: 1 });
+	try {
+		expect(pool.diagnostics().workers).toBe(0);
+		expect(() => pool.diagnostics({ stallMs: 0 })).toThrow();
+		await expect(pool.run(task, { n: 1, exit: true })).rejects.toMatchObject({
+			code: 'EXIT'
+		});
+		expect(pool.diagnostics()).toMatchObject({
+			lastIncident: 'EXIT',
+			recovered: false
+		});
+		const first = pool.run(
+			task,
+			{ n: 2, wait: 150 },
+			{ taskName: 'PRIVATE_MARKER' }
+		);
+		const second = pool.run(task, { n: 3 });
+		await expect(pool.run(task, { n: 4 })).rejects.toMatchObject({
+			code: 'OVERLOADED'
+		});
+		await Bun.sleep(10);
+		const report = pool.diagnostics({ stallMs: 1 });
+		expect(report.oldestPendingMs).toBeGreaterThan(0);
+		expect(report.oldestActiveMs).toBeGreaterThan(0);
+		expect(JSON.stringify(report)).not.toContain('PRIVATE_MARKER');
+		await Promise.all([first, second]);
+		expect(pool.diagnostics()).toMatchObject({
+			lastIncident: 'EXIT',
+			recovered: true,
+			overloads: 1,
+			oldestActiveMs: 0,
+			oldestPendingMs: 0
+		});
+	} finally {
+		await pool.close();
+	}
+	expect(pool.diagnostics().closed).toBe(true);
+});

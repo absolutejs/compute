@@ -777,3 +777,9 @@ entry exports resource detection and capacity calculation.
 ## License
 
 [Business Source License 1.1](https://github.com/absolutejs/compute/blob/main/LICENSE).
+
+## Runtime diagnostics
+
+Save `const report = pool.diagnostics({ stallMs: 30000 })` with `await Bun.write("compute.json", JSON.stringify(report))` and run `absolute-doctor --compute --evidence compute.json` within one minute. The advisory age threshold defaults to the pool timeout and does not change per-task deadlines. A later successful task indicates progress after the last startup failure, exit or timeout. Overload and capacity refusal counts span the pool lifetime. Lazy pools can have no workers until first use.
+
+Doctor 0.20 or later reads a local, operator-supplied snapshot. Capture it in the running process. It omits task names, payloads and error messages. Keep the file private.

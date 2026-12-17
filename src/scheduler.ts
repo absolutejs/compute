@@ -357,7 +357,7 @@ export function createScheduler<Q extends object, R extends { id: number }>(
 				background,
 				started: 0,
 				timing,
-				queuedAt: timing ? performance.now() : 0,
+				queuedAt: performance.now(),
 				...payload,
 				finish(result) {
 					if (timing) {
@@ -417,6 +417,44 @@ export function createScheduler<Q extends object, R extends { id: number }>(
 	return {
 		submit,
 		stats,
+		diagnostics() {
+			const {
+				limit,
+				workers,
+				active,
+				pending: waiting,
+				closed,
+				retiring,
+				reservationBlocked,
+				backgroundPending,
+				backgroundLimit
+			} = capacityStats();
+			const now = performance.now();
+			let ready = 0,
+				oldestActiveMs = 0;
+			for (const slot of slots.values()) {
+				if (slot.ready && !slot.retiring) ready++;
+				if (slot.job)
+					oldestActiveMs = Math.max(
+						oldestActiveMs,
+						Math.floor(now - slot.job.started)
+					);
+			}
+			return {
+				capacity: limit,
+				workers,
+				active,
+				pending: waiting,
+				closed,
+				retiring,
+				ready,
+				reservationBlocked,
+				backgroundPending,
+				backgroundLimit,
+				oldestActiveMs,
+				oldestPendingMs: pending[0] ? Math.floor(now - pending[0].queuedAt) : 0
+			};
+		},
 		capacityStats,
 		processStats,
 		processGroupStats: group?.stats,
