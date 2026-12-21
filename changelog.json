@@ -12,7 +12,8 @@
 					},
 					"summary": "Bound structured worker replies and clean up delegated worker descendants.",
 					"symbols": [
-						"createPool"
+						"createPool",
+						"PoolOptions"
 					]
 				}
 			],
