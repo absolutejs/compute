@@ -3,7 +3,7 @@ import { createPool } from '../src/index';
 import task from './replyTask';
 for (const isolation of ['thread', 'process'] as const)
 	test(isolation + ' bounds before transport and recovers', async () => {
-		const options = { isolation, maxWorkers: 1, workerMiB: 64 };
+		const options = { isolation, maxWorkers: 1, workerMiB: 64, reserveMiB: 96 };
 		const pool = createPool(options);
 		try {
 			await expect(pool.run(task, 5 * 1024 ** 2)).rejects.toThrow(
