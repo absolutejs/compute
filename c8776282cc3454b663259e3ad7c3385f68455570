@@ -1,0 +1,34 @@
+{
+  "algorithm": "Ed25519",
+  "trust": "Ephemeral signing key, local build only",
+  "publicKey": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAHW44SJDKpfOGYzRHluLNHRE8YERDepZVfnOSnsv/v/E=\n-----END PUBLIC KEY-----\n",
+  "signed": {
+    "commit": "c8776282cc3454b663259e3ad7c3385f68455570",
+    "tree": "196c8a7d0e92fa3b93fc0bdbe63cde8fdfd31bed",
+    "repository": "https://github.com/absolutejs/compute.git",
+    "scope": "Local checks and signed package. CI builds independently.",
+    "platform": "linux",
+    "architecture": "x64",
+    "proof": {
+      "bun": "1.4.2",
+      "command": [
+        "bash",
+        "-c",
+        "set -e; bun install --frozen-lockfile; bun run check; systemd-run --user --wait --pipe --collect -p MemoryMax=640M -p MemorySwapMax=0 -p CPUQuota=200% -p TasksMax=112 -p LimitCORE=0 -p Delegate=yes -p DelegateSubgroup=server -p OOMPolicy=continue --working-directory=\"$PWD\" timeout 40 \"$(command -v bun)\" tests/processLimits.integration.ts; if [[ compute != doctor && compute != metrics ]];then bun run check:package;fi; bun pm pack --quiet --ignore-scripts --filename /tmp/abs-compute-audit-DCdvOB/compute.tgz; sha256sum /tmp/abs-compute-audit-DCdvOB/compute.tgz"
+      ],
+      "contractVersion": 1,
+      "createdAt": "2026-12-21T11:34:17.176Z",
+      "sourceTree": "196c8a7d0e92fa3b93fc0bdbe63cde8fdfd31bed",
+      "attestation": {
+        "algorithm": "ed25519",
+        "keyId": "7e595ba229d005778bb2f1b69d6f28be0f13c8318fbb2aff73cd9355e89087c7",
+        "signature": "PIQoioINF14Zt85Hv9hQugxCTPHtny8ATTTKqlRB6nUquSnYgDs3DlZNNlv/DDqzDLrtm7pyfS8gLzpDkgksCg=="
+      }
+    },
+    "artifact": "compute.tgz",
+    "artifactSha256": "a0f6e2624d9e4cc220f50d01a3be261cc9123c2d112303da542bc5819b7b2fa9",
+    "logSha256": "3815b472b2076e667bfe463c62752df1701ed4272e824bbe211c305300b034a7"
+  },
+  "artifactSignature": "OZEX7FcmFS1c+TMTZ4tSoPH/NkFQxAvxORJGGe8cKu0mVDbdohqmw053rrmuyqwcw9VDioCWmGAFWkqGIfkPCw==",
+  "signatureOfCompactJson": "ApsdfbJ6JyAeWhQhSp4BUup3RsnjFe3XTmXU0hDr4S5li5IlTctlaMh495TObz1dxA7fmNowW47SxDh/Drl4AA=="
+}
