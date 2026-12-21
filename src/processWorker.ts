@@ -1,3 +1,4 @@
+import { replyError } from './replyError.js';
 import { sharedSlot } from './shared.js';
 import { binaryChannel } from './binary.js';
 import { devBinding } from './devNative.js';
@@ -148,8 +149,15 @@ export class ProcessWorker extends EventEmitter {
 						this.emit('message', {
 							id: message.id,
 							ok: false,
-							name: 'Error',
-							message: 'Compute binding failed'
+							...replyError(error, {
+								maxReplyBytes:
+									'maxReplyBytes' in message &&
+									typeof message.maxReplyBytes === 'number'
+										? message.maxReplyBytes
+										: 8192,
+								sanitizeErrors:
+									'sanitizeErrors' in message && message.sanitizeErrors === true
+							})
 						});
 				});
 			return;

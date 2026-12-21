@@ -1,3 +1,4 @@
+import { replyError } from './replyError.js';
 import { serialize } from 'bun:jsc';
 import { inheritedSlot } from './shared.js';
 import { binaryChannel, binaryKey } from './binary.js';
@@ -88,29 +89,7 @@ async function execute({
 		}
 		await send({ id, ok: true, value, executionMs });
 	} catch (error) {
-		let details = {
-			name: 'Error',
-			message: 'Compute task failed',
-			stack: undefined as string | undefined
-		};
-		if (!sanitizeErrors) {
-			try {
-				const e = error instanceof Error ? error : new Error(String(error));
-				const { name, message, stack } = e;
-				if (
-					typeof name === 'string' &&
-					typeof message === 'string' &&
-					(stack === undefined || typeof stack === 'string') &&
-					Buffer.byteLength(name) +
-						Buffer.byteLength(message) +
-						Buffer.byteLength(stack ?? '') <=
-						Math.min(maxReplyBytes, 8192)
-				)
-					details = { name, message, stack };
-			} catch {
-				/* Unreadable error fields never cross the worker boundary. */
-			}
-		}
+		const details = replyError(error, { maxReplyBytes, sanitizeErrors });
 		await send({ id, ok: false, executionMs, ...details });
 	} finally {
 		if (binding)

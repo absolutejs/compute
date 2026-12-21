@@ -2,7 +2,7 @@ name: Native Compute
 on:
   workflow_dispatch:
   push:
-    paths: ['src/**', 'rust/**', 'tests/wire.test.ts', 'tests/native*', 'tests/process*', 'package.json', '.github/workflows/native.yml']
+    paths: ['src/**', 'rust/**', 'tests/wire.test.ts', 'tests/reply*', 'tests/native*', 'tests/process*', 'package.json', '.github/workflows/native.yml']
 permissions:
   contents: read
 jobs:
@@ -22,7 +22,7 @@ jobs:
           bun-version: 1.4.4
       - run: rustc -vV
       - run: bun install --ignore-scripts --frozen-lockfile
-      - run: bun test --max-concurrency 1 tests/processBinary.test.ts tests/wire.test.ts tests/process.test.ts tests/native.test.ts
+      - run: bun test --max-concurrency 1 tests/reply.test.ts tests/processBinary.test.ts tests/wire.test.ts tests/process.test.ts tests/native.test.ts
       - run: bun run build
       - if: runner.os != 'Linux'
         run: bun tests/native.mjs

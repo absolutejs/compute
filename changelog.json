@@ -5,6 +5,16 @@
 		{
 			"changes": [
 				{
+					"kind": "fixed",
+					"summary": "Preserve bounded development diagnostics for native binding errors unless sanitization is enabled."
+				}
+			],
+			"date": "2026-12-21",
+			"version": "0.13.1"
+		},
+		{
+			"changes": [
+				{
 					"kind": "breaking",
 					"migration": {
 						"instruction": "Check the 4 MiB default, set maxReplyBytes up to 64 MiB or use bounded binary calls. Enable cgroup.kill for helpers.",
