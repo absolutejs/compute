@@ -36,5 +36,5 @@ jobs:
           sudo systemd-run --pipe --wait --collect --working-directory="$PWD" \
             --uid="$(id -u)" --gid="$(id -g)" --setenv="HOME=$HOME" \
             -p Delegate=yes -p DelegateSubgroup=server -p MemoryMax=768M \
-            -p MemorySwapMax=0 -p CPUQuota=120% -p TasksMax=96 -p LimitCORE=0 \
+            -p MemorySwapMax=0 -p CPUQuota=200% -p TasksMax=96 -p LimitCORE=0 \
             -p OOMPolicy=continue timeout 35 "$(command -v bun)" tests/processLimits.integration.ts

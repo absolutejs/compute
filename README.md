@@ -783,3 +783,25 @@ entry exports resource detection and capacity calculation.
 Save `const report = pool.diagnostics({ stallMs: 30000 })` with `await Bun.write("compute.json", JSON.stringify(report))` and run `absolute-doctor --compute --evidence compute.json` within one minute. The advisory age threshold defaults to the pool timeout and does not change per-task deadlines. A later successful task indicates progress after the last startup failure, exit or timeout. Overload and capacity refusal counts span the pool lifetime. Lazy pools can have no workers until first use.
 
 Doctor 0.20 or later reads a local, operator-supplied snapshot. Capture it in the running process. It omits task names, payloads and error messages. Keep the file private.
+
+## Migrating to 0.13
+
+Every pool bounds structured results before transport. The default is 4 MiB
+per reply. Set `maxReplyBytes` to a positive integer up to 64 MiB for a
+different ceiling. The size includes Bun serialization overhead. Test your
+largest results before upgrading. For large byte arrays use process mode
+with an explicit `binaryMiB` budget or stream bounded chunks. Those calls
+use their separate binary budget. Neither budget limits request objects,
+worker allocations before serialization or decoded object heap size.
+
+Oversized structured results reject with a RangeError. A handler may have
+already performed a side effect. Reconcile before retrying. Error details
+over 8 KiB or the structured ceiling are replaced by a generic error.
+Use `sanitizeErrors: true` to suppress even small task errors.
+
+On Linux, delegated pools now place each worker in a separate leaf under
+the same pool budget. On worker exit Compute uses `cgroup.kill` for remaining
+helpers and waits for the leaf to empty before reusing the slot. Enable
+that interface for workloads that start subprocesses. Always await close()
+and surface cleanup failures. Helpers can live between calls on a warm
+worker. Uncapped processes and threads have no descendant cleanup guarantee.

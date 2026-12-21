@@ -28,6 +28,10 @@ const pool = createPool({
 });
 const dir = join(parent, children()[0]!);
 const read = (key: string) => readFileSync(join(dir, key), 'utf8').trim();
+const workerPid = () =>
+	read(
+		join(readdirSync(dir).find((n) => n.startsWith('worker-'))!, 'cgroup.procs')
+	);
 const value = new Uint8Array();
 try {
 	assert.equal(read('cpu.max'), '50000 100000');
@@ -35,7 +39,7 @@ try {
 	assert.equal(read('memory.swap.max'), '0');
 	assert.equal(read('pids.max'), '48');
 	const first = await pool.run(task, { value, action: 'busy' });
-	assert.equal(read('cgroup.procs'), String(first.pid));
+	assert.equal(workerPid(), String(first.pid));
 	assert.match(read('cpu.stat'), /nr_throttled [1-9]/);
 	console.log('CPU throttling verified');
 	await assert.rejects(pool.run(task, { value, action: 'exceedMemory' }), {
@@ -45,7 +49,7 @@ try {
 	console.log('Worker memory limit verified with a kernel OOM event');
 	const second = await pool.run(task, { value });
 	assert.notEqual(first.pid, second.pid);
-	assert.equal(read('cgroup.procs'), String(second.pid));
+	assert.equal(workerPid(), String(second.pid));
 	assert.equal(pool.metrics().processes?.[0]?.restarts, 1);
 	const stats = pool.metrics().processGroup!;
 	assert.equal(stats.oomKills, 1);
@@ -63,3 +67,35 @@ try {
 assert.equal(existsSync(dir), false);
 assert.equal(pool.metrics().processGroup?.oomKills, 1);
 console.log('Worker group removed');
+// A retiring worker must take its descendants with it, never a sibling.
+const pair = createPool({
+	isolation: 'process',
+	maxWorkers: 2,
+	workerMiB: 64,
+	reserveMiB: 96,
+	processLimits: { parent, memoryMiB: 224, maxTasks: 72 }
+});
+const gone = (pid: number) =>
+	assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+let last: number;
+try {
+	const helper = await pair.run(
+		task,
+		{ value, action: 'helper' },
+		{ affinity: 0 }
+	);
+	const timeout = assert.rejects(
+		pair.run(task, { value, action: 'hang' }, { timeoutMs: 150 }),
+		{ code: 'TIMEOUT' }
+	);
+	const busy = pair.run(task, { value, action: 'delay' });
+	await Promise.all([timeout, busy]);
+	await pair.run(task, { value });
+	gone(helper.pid);
+	last = (await pair.run(task, { value, action: 'helper' })).pid;
+} finally {
+	await pair.close();
+}
+gone(last);
+assert.deepEqual(children(), []);
+console.log('Private worker descendants reaped on timeout and close');

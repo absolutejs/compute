@@ -107,17 +107,79 @@ export function createWorkerGroup(
 			};
 		}
 		let final: ReturnType<typeof snapshot> | undefined;
+		// Each worker gets a separate leaf under the aggregate budget. Killing
+		// the whole pool on a timeout would also kill unrelated active calls.
+		const leaves = new Set<Promise<void>>();
+		let failure: Error | undefined;
 		return {
-			fd: groupFd,
 			stats: () => (final ? { ...final } : snapshot()),
-			verify(pid: number) {
-				if (!read('cgroup.procs').split('\n').includes(String(pid)))
-					throw new Error('Worker failed to join its resource group');
+			worker() {
+				if (failure) throw failure;
+				const path = mkdtempSync(join(dir, 'worker-'));
+				let leaf: number;
+				try {
+					leaf = openSync(
+						path,
+						constants.O_DIRECTORY | constants.O_NOFOLLOW | constants.O_RDONLY
+					);
+				} catch (error) {
+					rmdirSync(path);
+					throw error;
+				}
+				const pinned = '/proc/self/fd/' + leaf;
+				const readLeaf = (name: string) =>
+					readFileSync(join(pinned, name), 'utf8');
+				async function cleanup() {
+					try {
+						if (count(readLeaf('cgroup.events'), 'populated') !== 0) {
+							writeFileSync(join(pinned, 'cgroup.kill'), '1', { flag: 'w' });
+							const until = performance.now() + 2000;
+							while (count(readLeaf('cgroup.events'), 'populated') !== 0) {
+								if (performance.now() >= until)
+									throw new Error('Worker descendants failed to exit');
+								await Bun.sleep(5);
+							}
+						}
+						rmdirSync(path);
+					} finally {
+						closeSync(leaf);
+					}
+				}
+				let resolve!: () => void;
+				const done = new Promise<void>((r) => {
+					resolve = r;
+				});
+				leaves.add(done);
+				let released = false;
+				return {
+					fd: leaf,
+					verify(pid: number) {
+						if (
+							!readLeaf('cgroup.procs').trim().split('\n').includes(String(pid))
+						)
+							throw new Error('Worker failed to join its resource group');
+					},
+					release() {
+						if (!released) {
+							released = true;
+							void cleanup()
+								.catch((error) => {
+									failure = error;
+								})
+								.finally(() => {
+									leaves.delete(done);
+									resolve();
+								});
+						}
+						return done;
+					}
+				};
 			},
-			close() {
+			async close() {
+				await Promise.all(leaves);
 				final = snapshot();
-
 				closeSync(groupFd);
+				if (failure) throw failure;
 				rmdirSync(path);
 			}
 		};

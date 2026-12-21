@@ -47,9 +47,11 @@ export class ProcessWorker extends EventEmitter {
 			'input',
 			slot
 		);
+		let leaf: ReturnType<NonNullable<typeof group>['worker']> | undefined;
 		try {
+			leaf = group?.worker();
 			this.child = Bun.spawn({
-				...(group ? { cgroup: group.fd } : {}),
+				...(leaf ? { cgroup: leaf.fd } : {}),
 				cmd: [process.execPath, '--no-env-file', fileURLToPath(entry)],
 				// A compiled Absolute server can reuse its embedded Bun runtime.
 				env: {
@@ -109,16 +111,18 @@ export class ProcessWorker extends EventEmitter {
 					slot?.close();
 					this.channel.clear();
 					this.stopped = true;
-					this.emit('exit');
+					if (leaf) void leaf.release().then(() => this.emit('exit'));
+					else this.emit('exit');
 				}
 			});
 		} catch (error) {
 			slot?.close();
+			void leaf?.release();
 			throw error;
 		}
-		if (group) {
+		if (leaf) {
 			try {
-				group.verify(this.child.pid);
+				leaf.verify(this.child.pid);
 			} catch (error) {
 				this.terminate();
 				throw error;
@@ -145,8 +149,7 @@ export class ProcessWorker extends EventEmitter {
 							id: message.id,
 							ok: false,
 							name: 'Error',
-							message: String(error),
-							stack: error?.stack
+							message: 'Compute binding failed'
 						});
 				});
 			return;

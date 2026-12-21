@@ -5,6 +5,23 @@
 		{
 			"changes": [
 				{
+					"kind": "breaking",
+					"migration": {
+						"instruction": "Check the 4 MiB default, set maxReplyBytes up to 64 MiB or use bounded binary calls. Enable cgroup.kill for helpers.",
+						"manual": true
+					},
+					"summary": "Bound structured worker replies and clean up delegated worker descendants.",
+					"symbols": [
+						"createPool"
+					]
+				}
+			],
+			"date": "2026-12-21",
+			"version": "0.13.0"
+		},
+		{
+			"changes": [
+				{
 					"kind": "changed",
 					"summary": "Expose pool diagnostics for capacity, queue age, worker incidents and recovery.",
 					"symbols": [

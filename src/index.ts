@@ -1,3 +1,4 @@
+import { deserialize } from 'bun:jsc';
 import { binaryBudget, checkBytes, MiB } from './binary.js';
 import { byteStream } from './stream.js';
 import { registerDevPool } from './devNative.js';
@@ -52,6 +53,10 @@ export function processOnly<I, O>(handler: (input: I) => O) {
 	};
 }
 export interface PoolOptions extends Budget {
+	/** Cap serialized structured replies before transport. Default 4 MiB, maximum 64 MiB. */
+	maxReplyBytes?: number;
+	/** Hide error text and stacks for sensitive tasks. */
+	sanitizeErrors?: boolean;
 	/** Ceiling for binaryMiB overrides and default for direct Uint8Array inputs. */
 	binaryMiB?: number;
 	/** Maximum total binary input MiB held by active and queued jobs. Defaults to 64. */
@@ -92,6 +97,15 @@ export function createPool(options: PoolOptions = {}) {
 	if (options.sharedMemory && options.isolation !== 'process')
 		throw new TypeError('sharedMemory requires process isolation');
 	const processPool = options.isolation === 'process';
+	const maxReplyBytes = integer(
+		'maxReplyBytes',
+		options.maxReplyBytes ?? 4 * MiB
+	);
+	const sanitizeErrors = options.sanitizeErrors ?? false;
+	if (typeof sanitizeErrors !== 'boolean')
+		throw new TypeError('sanitizeErrors');
+	if (maxReplyBytes > 64 * MiB)
+		throw new RangeError('maxReplyBytes cannot exceed 64 MiB');
 	const ceiling = options.binaryMiB;
 	if (ceiling !== undefined) binaryBudget(ceiling);
 	if (
@@ -119,7 +133,14 @@ export function createPool(options: PoolOptions = {}) {
 			? new URL(entry)
 			: undefined;
 	const scheduler = createScheduler<
-		{ url: string; input: unknown; measure?: boolean; binaryMiB?: number },
+		{
+			url: string;
+			input: unknown;
+			measure?: boolean;
+			binaryMiB?: number;
+			maxReplyBytes: number;
+			sanitizeErrors: boolean;
+		},
 		Reply
 	>({
 		entry: devEntry ?? entry,
@@ -214,7 +235,14 @@ export function createPool(options: PoolOptions = {}) {
 				if (input.buffer.byteLength !== held) payload = new Uint8Array(input);
 			}
 			const completed = await scheduler.submit(
-				{ url: task.url, input: payload, measure, binaryMiB },
+				{
+					url: task.url,
+					input: payload,
+					measure,
+					binaryMiB,
+					maxReplyBytes,
+					sanitizeErrors
+				},
 				opts,
 				timing
 			);
@@ -226,8 +254,13 @@ export function createPool(options: PoolOptions = {}) {
 					name: reply.name,
 					stack: reply.stack
 				});
+			let result = reply.value;
+			if (binaryMiB === undefined) {
+				checkBytes(result, maxReplyBytes);
+				result = deserialize(result);
+			}
 			outcome = 'completed';
-			return reply.value as Awaited<O>;
+			return result as Awaited<O>;
 		} catch (error) {
 			if (opts.signal?.aborted && error === opts.signal.reason)
 				outcome = 'aborted';

@@ -1,3 +1,4 @@
+import { serialize } from 'bun:jsc';
 import { inheritedSlot } from './shared.js';
 import { binaryChannel, binaryKey } from './binary.js';
 import { parentPort } from 'node:worker_threads';
@@ -11,6 +12,8 @@ const channel = binaryChannel(
 	slot
 );
 type Request = {
+	maxReplyBytes: number;
+	sanitizeErrors: boolean;
 	binaryMiB?: number;
 	id: number;
 	url: string;
@@ -42,6 +45,8 @@ async function execute({
 	input,
 	measure,
 	binding,
+	maxReplyBytes,
+	sanitizeErrors,
 	binaryMiB
 }: Request) {
 	let executionMs: number | undefined;
@@ -66,17 +71,47 @@ async function execute({
 			if (binaryMiB) Reflect.deleteProperty(globalThis, binaryKey);
 			if (measure) executionMs = performance.now() - started;
 		}
+		if (binaryMiB === undefined) {
+			// Send the checked representation itself. A second walk could read different getters.
+			const bytes = serialize(value, { binaryType: 'nodebuffer' });
+			if (bytes.byteLength > maxReplyBytes) {
+				await send({
+					id,
+					ok: false,
+					executionMs,
+					name: 'RangeError',
+					message: 'Compute reply exceeds maxReplyBytes'
+				});
+				return;
+			}
+			value = new Uint8Array(bytes);
+		}
 		await send({ id, ok: true, value, executionMs });
 	} catch (error) {
-		const e = error instanceof Error ? error : new Error(String(error));
-		send({
-			id,
-			ok: false,
-			executionMs,
-			message: e.message,
-			name: e.name,
-			stack: e.stack
-		});
+		let details = {
+			name: 'Error',
+			message: 'Compute task failed',
+			stack: undefined as string | undefined
+		};
+		if (!sanitizeErrors) {
+			try {
+				const e = error instanceof Error ? error : new Error(String(error));
+				const { name, message, stack } = e;
+				if (
+					typeof name === 'string' &&
+					typeof message === 'string' &&
+					(stack === undefined || typeof stack === 'string') &&
+					Buffer.byteLength(name) +
+						Buffer.byteLength(message) +
+						Buffer.byteLength(stack ?? '') <=
+						Math.min(maxReplyBytes, 8192)
+				)
+					details = { name, message, stack };
+			} catch {
+				/* Unreadable error fields never cross the worker boundary. */
+			}
+		}
+		await send({ id, ok: false, executionMs, ...details });
 	} finally {
 		if (binding)
 			Reflect.deleteProperty(
