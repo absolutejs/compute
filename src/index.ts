@@ -1,4 +1,5 @@
 import { deserialize } from 'bun:jsc';
+import { recordComputeProblem, recordComputeSuccess } from './healthLog.js';
 import { binaryBudget, checkBytes, MiB } from './binary.js';
 import { byteStream } from './stream.js';
 import { registerDevPool } from './devNative.js';
@@ -27,6 +28,25 @@ export interface RunOptions extends ScheduleOptions {
 	/** Optional static label for telemetry. Never pass request data here. */
 	taskName?: string;
 }
+/* What each ending says about the pool, for `compute_pools`. A handler
+ * throwing is the app's code; a caller cancelling or the pool closing is
+ * neither. */
+const POOL_KIND: Partial<
+	Record<TaskTiming['outcome'], 'busy' | 'configuration' | 'down' | 'timeout'>
+> = {
+	EXIT: 'down',
+	NO_CAPACITY: 'busy',
+	OVERLOADED: 'busy',
+	STARTUP: 'configuration',
+	TIMEOUT: 'timeout'
+};
+const recordOutcome = (pool: string, outcome: TaskTiming['outcome']) => {
+	if (outcome === 'aborted' || outcome === 'CLOSED') return;
+	const kind = POOL_KIND[outcome];
+	if (kind) recordComputeProblem('tasks', pool, kind);
+	else recordComputeSuccess('tasks', pool);
+};
+
 export interface TaskTiming {
 	readonly taskName?: string;
 	readonly outcome: 'completed' | 'failed' | 'aborted' | ComputeError['code'];
@@ -67,6 +87,8 @@ export interface PoolOptions extends Budget {
 	isolation?: 'thread' | 'process';
 	/** Hard limits shared by this pool's children. Requires Linux cgroup v2. */
 	processLimits?: ProcessLimits;
+	/** Static label for `@absolutejs/compute/health`. Default "pool". Never pass request data here. */
+	name?: string;
 	/** Collect bounded outcomes, timings and process worker samples. */
 	metrics?: boolean;
 	/** Best effort. Observers receive no inputs, outputs, module paths or errors. */
@@ -166,6 +188,7 @@ export function createPool(options: PoolOptions = {}) {
 		return scheduler.close();
 	}
 	const observe = options.onTiming;
+	const poolName = options.name ?? 'pool';
 	// Keep only the last infrastructure incident and pressure counters even
 	// when per-task timing is disabled. A completion proves subsequent progress.
 	let lastIncident: 'EXIT' | 'STARTUP' | 'TIMEOUT' | null = null;
@@ -278,6 +301,7 @@ export function createPool(options: PoolOptions = {}) {
 			} else if (outcome === 'completed' && lastIncident) recovered = true;
 			else if (outcome === 'OVERLOADED') overloads++;
 			else if (outcome === 'NO_CAPACITY') denied++;
+			recordOutcome(poolName, outcome);
 			if (measure) {
 				const event: TaskTiming = {
 					taskName: opts.taskName,

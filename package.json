@@ -1,6 +1,6 @@
 {
 	"name": "@absolutejs/compute",
-	"version": "0.13.1",
+	"version": "0.14.0",
 	"description": "Bounded, typed Bun worker pools for Elysia and background jobs",
 	"type": "module",
 	"files": [
@@ -48,6 +48,10 @@
 			"types": "./dist/elysia.d.ts",
 			"import": "./dist/elysia.js"
 		},
+		"./health": {
+			"types": "./dist/health.d.ts",
+			"import": "./dist/health.js"
+		},
 		"./scheduler": {
 			"types": "./dist/scheduler.d.ts",
 			"import": "./dist/scheduler.js"
@@ -75,16 +79,21 @@
 		"prepublishOnly": "bun run check:package"
 	},
 	"peerDependencies": {
-		"elysia": "^2.0.0-rc.0"
+		"elysia": "^2.0.0-rc.0",
+		"@absolutejs/health": ">=0.6.0 <0.8.0"
 	},
 	"peerDependenciesMeta": {
 		"elysia": {
+			"optional": true
+		},
+		"@absolutejs/health": {
 			"optional": true
 		}
 	},
 	"devDependencies": {
 		"@absolutejs/changelog": "^0.10.3",
 		"@absolutejs/doctor": "0.3.0",
+		"@absolutejs/health": "0.7.0",
 		"@absolutejs/queue": "0.10.4",
 		"@absolutejs/queue-postgres": "0.2.1",
 		"@elysia/eden": "2.0.0-rc.0",

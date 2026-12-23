@@ -805,3 +805,25 @@ helpers and waits for the leaf to empty before reusing the slot. Enable
 that interface for workloads that start subprocesses. Always await close()
 and surface cleanup failures. Helpers can live between calls on a warm
 worker. Uncapped processes and threads have no descendant cleanup guarantee.
+
+## Health
+
+`@absolutejs/compute/health` has a check for `@absolutejs/health`. Nothing to
+wire: every pool records how its tasks end. Give each pool a static `name` so
+the check can tell them apart (default `"pool"`).
+
+```ts
+import { createHealthChecker } from '@absolutejs/health';
+import { createComputeHealthChecks } from '@absolutejs/compute/health';
+
+const thumbnails = createPool({ name: 'thumbnails', maxWorkers: 2 });
+const checker = createHealthChecker({ checks: createComputeHealthChecks() });
+```
+
+`compute_pools` judges each pool by its name. Workers that can't start
+(`STARTUP`) fail at once. A worker dying mid-task (`EXIT`, a crash or a memory
+limit), a task running past `timeoutMs` (`TIMEOUT`), and a full pool refusing
+work (`OVERLOADED`, `NO_CAPACITY`) warn, and fail after 3 in a row or half of
+at least 5. A handler throwing is the app's code, not the pool, and a caller
+cancelling or the pool closing count as neither. Messages name pools and
+outcome kinds only: never an input, output or error text.
