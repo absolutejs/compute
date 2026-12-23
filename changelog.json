@@ -5,6 +5,28 @@
 		{
 			"changes": [
 				{
+					"kind": "changed",
+					"summary": "createPool and the compute Elysia plugin accept PoolOptions.name, a static label for @absolutejs/compute/health. Their declarations otherwise change only in member order.",
+					"symbols": [
+						"createPool",
+						"compute"
+					]
+				},
+				{
+					"kind": "added",
+					"summary": "New @absolutejs/compute/health: compute_pools judges each pool by its new static name option (default \"pool\") from how its tasks end. Workers that can't start fail at once; a worker dying mid-task, a timeout, and a full pool refusing work warn, and fail after 3 in a row or half of at least 5. A handler throwing is the app's code and counts as the pool working; a caller cancelling or the pool closing counts as neither. Every pool records with nothing to wire; @absolutejs/health is an optional peer.",
+					"symbols": [
+						"createComputeHealthChecks",
+						"PoolOptions"
+					]
+				}
+			],
+			"date": "2026-12-23",
+			"version": "0.14.0"
+		},
+		{
+			"changes": [
+				{
 					"kind": "fixed",
 					"summary": "Preserve bounded development diagnostics for native binding errors unless sanitization is enabled."
 				}
